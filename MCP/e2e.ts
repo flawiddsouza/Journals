@@ -216,9 +216,9 @@ async function checks(base: string, api: string) {
   const tools = await rpc(T, 'tools/list', {})
   const toolNames = (tools.result?.tools ?? []).map((t: any) => t.name).sort()
   ok(
-    'the tools are the documented thirty',
+    'the tools are the documented thirty-two',
     toolNames.join() ===
-      'call_integration,create_file_download,create_file_upload,create_integration,create_page,delete_integration,delete_page,edit_page,edit_table_columns,edit_table_rows,edit_table_stats,evaluate_table_script,get_mini_app,get_page,get_page_history,get_table_config,get_table_rows,list_integrations,list_page_files,list_pages,list_sections,move_page,rename_page,restore_page_history,revoke_integration_grant,search_pages,set_mini_app_data,set_mini_app_files,set_table_script,update_integration',
+      'call_integration,create_file_download,create_file_upload,create_integration,create_page,delete_integration,delete_page,edit_page,edit_table_buttons,edit_table_columns,edit_table_rows,edit_table_stats,evaluate_table_script,get_mini_app,get_page,get_page_history,get_table_config,get_table_rows,list_integrations,list_page_files,list_pages,list_sections,move_page,press_table_button,rename_page,restore_page_history,revoke_integration_grant,search_pages,set_mini_app_data,set_mini_app_files,set_table_script,update_integration',
     toolNames,
   )
 
@@ -231,7 +231,7 @@ async function checks(base: string, api: string) {
   const evaluateTool = (tools.result?.tools ?? []).find((t: any) => t.name === 'evaluate_table_script')
   ok(
     'the script contracts come with get_table_config, not with every tool listing',
-    String(cfg.data?.contracts?.rowStyle).includes('no columnName parameter') && Object.keys(cfg.data?.contracts ?? {}).length === 8 && 'pull' in (cfg.data?.contracts ?? {}) && !evaluateTool.description.includes('new Function'),
+    String(cfg.data?.contracts?.rowStyle).includes('no columnName parameter') && Object.keys(cfg.data?.contracts ?? {}).length === 9 && 'pull' in (cfg.data?.contracts ?? {}) && !evaluateTool.description.includes('new Function'),
     evaluateTool?.description,
   )
   ok('non-Table page refused', (await call(T, 'get_table_config', { page: notes })).err)
@@ -568,6 +568,7 @@ async function checks(base: string, api: string) {
       [columns.text, filled.text, total.text, renamed.text, built],
     )
     ok('the rename says the total still reads the old name', renamed.data?.scriptsToCheck?.[0]?.mentionedIn?.join() === 'total Amount', renamed.raw)
+    await buttonChecks(budget)
 
     const inGroupPage = await call(T, 'create_page', { name: 'Inside', type: 'TaskList', group })
     ok('a page cannot be added to a view-only page group', inGroupPage.err && inGroupPage.text.includes('view only'), inGroupPage.text)
@@ -632,6 +633,57 @@ async function checks(base: string, api: string) {
 
     const gone = await call(T, 'edit_table_stats', { page: open, revision: await at(), remove: made.data?.added ?? [] })
     ok('removal takes the widgets and leaves the key', !gone.err && JSON.parse(await contentOf(open)).stats.widgets.length === 0, gone.raw)
+  }
+
+  // ---- buttons under a table, on the Budget table createChecks builds:
+  // Spent and Date, rows 5 and 7
+  async function buttonChecks(budget: number) {
+    const at = async () => (await call(T, 'get_table_config', { page: budget })).data?.revision
+    const markBig = "for (const row of rows) if (Number(String(row['Spent']).replace(/<[^>]*>/g, '')) > 6) row['Date'] = 'big'"
+    const fetches = "const answer = await integration('Nowhere').get('/'); rows.push({ Spent: answer.text() })"
+
+    const dry = await call(T, 'evaluate_table_script', { page: budget, target: 'button', code: markBig })
+    ok('a button script dry runs on the real rows and says what it would change', dry.data?.sample?.[0]?.output === 'would add 0, change 1 and remove 0 rows, leaving 2', dry.raw)
+    const dryFetch = await call(T, 'evaluate_table_script', { page: budget, target: 'button', code: fetches })
+    ok('a dry run of one that calls an integration only compiles it', dryFetch.data?.threw === 0 && String(dryFetch.data?.sample?.[0]?.output).includes('only a press in the app'), dryFetch.raw)
+    ok('set_table_script points a button script at edit_table_buttons', (await call(T, 'set_table_script', { page: budget, revision: await at(), target: 'button', code: markBig })).text.includes('edit_table_buttons'))
+
+    const bad = await call(T, 'edit_table_buttons', { page: budget, revision: await at(), add: [{ label: 'Broken', script: 'rows.push(' }] })
+    ok('a button whose script does not compile is refused', bad.err && !(JSON.parse(await contentOf(budget)).buttons ?? []).length, bad.text)
+
+    const made = await call(T, 'edit_table_buttons', { page: budget, revision: await at(), add: [{ label: 'Mark big', script: markBig }, { label: 'Fetch', script: fetches }] })
+    const saved = JSON.parse(await contentOf(budget)).buttons ?? []
+    ok(
+      'buttons are saved in the shape the app reads',
+      !made.err && saved.length === 2 && saved[0].label === 'Mark big' && saved[0].script === markBig && saved.every((b: any) => typeof b.id === 'string' && b.id.length > 10),
+      [made.raw, saved],
+    )
+    const cfg = await call(T, 'get_table_config', { page: budget })
+    ok('get_table_config lists the buttons and how their scripts are called', cfg.data?.buttons?.length === 2 && String(cfg.data?.contracts?.button).includes('applied at once'), cfg.raw)
+
+    const [markId, fetchId] = made.data?.added ?? []
+    const historyBefore = await historyOf(budget)
+    const pressed = await call(T, 'press_table_button', { page: budget, revision: await at(), button: markId })
+    const after = JSON.parse(await contentOf(budget))
+    ok(
+      'press_table_button applies what the script changed, as one history entry',
+      !pressed.err && pressed.data?.saved === true && pressed.data?.changed === 1 &&
+        after.items.map((r: any) => r.Date).join() === '01-May-26,big' && (await historyOf(budget)) === historyBefore + 1,
+      [pressed.raw, after.items],
+    )
+    const again = await call(T, 'press_table_button', { page: budget, revision: await at(), button: markId })
+    ok('a press that changes nothing saves nothing', !again.err && again.data?.saved === false && (await historyOf(budget)) === historyBefore + 1, again.raw)
+    const fetched = await call(T, 'press_table_button', { page: budget, revision: await at(), button: fetchId })
+    ok('a button that calls an integration is refused, with nothing saved', fetched.err && fetched.text.includes('only the app') && JSON.parse(await contentOf(budget)).items.length === 2, fetched.text)
+    ok('an unknown button names the ones there are', (await call(T, 'press_table_button', { page: budget, revision: await at(), button: 'nope' })).text.includes('Mark big'))
+    ok('press with a stale revision refused', (await call(T, 'press_table_button', { page: budget, revision: 'stale', button: markId })).err)
+    ok('press with no write scope refused', (await call(roTok.access_token, 'press_table_button', { page: budget, revision: await at(), button: markId })).err)
+
+    const reordered = await call(T, 'edit_table_buttons', { page: budget, revision: await at(), order: [fetchId, markId], update: [{ button: markId, label: 'Mark large' }] })
+    const order = (JSON.parse(await contentOf(budget)).buttons ?? []).map((b: any) => b.label).join()
+    ok('buttons are relabelled and reordered', !reordered.err && order === 'Fetch,Mark large', [reordered.raw, order])
+    const gone = await call(T, 'edit_table_buttons', { page: budget, revision: await at(), remove: [markId, fetchId] })
+    ok('removing buttons leaves the rows', !gone.err && JSON.parse(await contentOf(budget)).buttons.length === 0 && JSON.parse(await contentOf(budget)).items.length === 2, gone.raw)
   }
 
   // ---- table data

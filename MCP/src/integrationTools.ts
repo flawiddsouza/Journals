@@ -5,7 +5,7 @@ import { ToolError, mutates, pageSchema, readOnly, run, writeDenied } from './to
 
 /**
  * Integrations: a saved address plus the secret headers sent with it, which a
- * Table's pull script and a Mini App call by name. The API keeps the header
+ * Table's pull or button script and a Mini App call by name. The API keeps the header
  * values and never returns them, so neither does anything here.
  */
 
@@ -161,8 +161,8 @@ export function registerIntegrationTools(server: McpServer, { username, canWrite
     {
       title: 'Make a request through an integration',
       description: [
-        'Sends one request the way a pull script or Mini App would, with the integration\'s saved headers added, and returns the service\'s status, headers and body.',
-        'Use it to see what a service answers before writing a pull script (set_table_script, target pull).',
+        'Sends one request the way a Table\'s pull or button script or a Mini App would, with the integration\'s saved headers added, and returns the service\'s status, headers and body.',
+        'Use it to see what a service answers before writing a pull script (set_table_script, target pull) or a button\'s script (edit_table_buttons).',
         'A text answer comes back as text, cut at 50,000 characters. A binary one is described by its size.',
         'Anything but GET needs the write scope, since it can change things at the service.',
       ].join(' '),

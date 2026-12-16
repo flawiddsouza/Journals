@@ -144,15 +144,15 @@ export function integrationClient(name, send = sendIntegrationRequest) {
 const AsyncFunction = (async () => {}).constructor
 
 /**
- * Runs a Table's pull script on a copy of the rows and resolves to that copy
- * as the script left it. The script changes rows in place, as a startup
- * script does, and nothing is saved here.
+ * Runs a Table's pull script or one of its buttons' scripts on a copy of the
+ * rows and resolves to that copy as the script left it. The script changes
+ * rows in place, as a startup script does, and nothing is saved here.
  */
-export async function runPullScript(code, rows, makeClient = integrationClient) {
+export async function runRowsScript(code, rows, makeClient = integrationClient) {
     const copy = structuredClone(rows)
     await new AsyncFunction('rows', 'integration', code)(copy, makeClient)
     if (!copy.every((row) => row && typeof row === 'object' && !Array.isArray(row))) {
-        throw new Error('The pull script left something in rows that is not a row object')
+        throw new Error('The script left something in rows that is not a row object')
     }
     return copy
 }

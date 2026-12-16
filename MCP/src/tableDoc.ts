@@ -27,6 +27,14 @@ export type StatsWidget = {
   expression: string
 }
 
+/** A button under the table. Pressing it runs the script on the rows and the
+ *  app applies what it changed at once (helpers/tableButtons.js). */
+export type TableButton = {
+  id: string
+  label: string
+  script: string
+}
+
 export type TableDocument = {
   columns: TableColumn[]
   /** Rows keyed by column *name*, not index. Values are HTML strings. */
@@ -38,6 +46,7 @@ export type TableDocument = {
   /** Run only when the person presses Pull, and saved only after they have
    *  seen its diff (TablePullModal.svelte). */
   pullScript?: string
+  buttons?: TableButton[]
   customFunctions?: string
   note?: string
   stats?: { widgets?: StatsWidget[] }
@@ -56,7 +65,7 @@ export function parseTableDocument(content: string | null): TableDocument {
   // A never-saved page is the document the app itself starts from
   // (Table.svelte:147-158). Every key is there because a save writes this back.
   if (!content) {
-    return { columns: [], items: [], totals: {}, widths: {}, rowStyle: '', startupScript: '', pullScript: '', customFunctions: '', note: '' }
+    return { columns: [], items: [], totals: {}, widths: {}, rowStyle: '', startupScript: '', pullScript: '', buttons: [], customFunctions: '', note: '' }
   }
   const parsed = JSON.parse(content) as TableDocument
   return {

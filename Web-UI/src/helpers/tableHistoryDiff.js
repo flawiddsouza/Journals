@@ -26,6 +26,7 @@ const TEXT_SETTINGS = [
 const OTHER_SETTINGS = [
     ['totals', 'Totals'],
     ['stats', 'Stats'],
+    ['buttons', 'Buttons'],
     ['widths', 'Column widths'],
 ]
 

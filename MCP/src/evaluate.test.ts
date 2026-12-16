@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { evaluateScript, type ScriptTarget } from './evaluate'
+import { evaluateScript, runButtonScript, type ScriptTarget } from './evaluate'
 import type { TableDocument } from './tableDoc'
 
 const doc: TableDocument = {
@@ -156,5 +156,60 @@ describe('cost', () => {
     const result = evaluateScript(big, 'computed', "return Number(item['Amount']) * 2", 'Run')
     expect(result.cost.growsWithRowIndex).toBe(false)
     expect(result.cost.dependencyEntries).toBe(200)
+  })
+})
+
+describe('button scripts (runButtonScript)', () => {
+  const table: TableDocument = {
+    columns: [{ name: 'Task' }, { name: 'Status' }],
+    items: [{ Task: 'a', Status: '' }, { Task: 'b', Status: 'done' }],
+  }
+
+  test('runs on a copy, awaits, and gives back the rows as the script left them', () => {
+    const outcome = runButtonScript(table, "await null; for (const r of rows) if (!r.Status) r.Status = 'todo'")
+    expect(outcome.rows).toEqual([{ Task: 'a', Status: 'todo' }, { Task: 'b', Status: 'done' }])
+    expect(table.items[0]!.Status).toBe('')
+  })
+
+  test('a dry run says what a press would change', () => {
+    const result = evaluateScript(table, 'button', "rows[0].Status = 'x'; rows.push({ Task: 'c' })", null)
+    expect(result.sample[0]?.output).toBe('would add 1, change 1 and remove 0 rows, leaving 3')
+    expect(result.threw).toBe(0)
+  })
+
+  test('a script that calls an integration is reported as such, even when it catches the refusal', () => {
+    const outcome = runButtonScript(table, "try { await integration('GitHub').get('/') } catch {} rows.length = 0")
+    expect(outcome.calledIntegration).toBe(true)
+    const result = evaluateScript(table, 'button', "await integration('GitHub').get('/')", null)
+    expect(result.sample[0]?.output).toContain('only a press in the app runs it')
+    expect(result.threw).toBe(0)
+  })
+
+  test('errors, non-rows, compile failures and endless scripts are reported', () => {
+    expect(runButtonScript(table, "throw new Error('nope')").error).toBe('nope')
+    expect(runButtonScript(table, 'rows.push(5)').error).toContain('not a row object')
+    expect(runButtonScript(table, 'rows.push(').compiled).toBe(false)
+    expect(runButtonScript(table, 'rows.push(', { compileOnly: true }).compiled).toBe(false)
+    expect(runButtonScript(table, 'rows.push(1)', { compileOnly: true }).rows).toBeNull()
+    expect(runButtonScript(table, 'for (;;) {}', { timeoutMs: 200 }).timedOut).toBe(true)
+    expect(runButtonScript(table, 'await null; for (;;) {}', { timeoutMs: 200 }).timedOut).toBe(true)
+    expect(runButtonScript(table, 'await new Promise(() => {})').timedOut).toBe(true)
+  })
+
+  test('replacing the harness state cannot slip non-rows past the check', () => {
+    const outcome = runButtonScript(table, 'globalThis.__state = { compiled: true, finished: true, rows: [5] }; await new Promise(() => {})')
+    expect(outcome.rows).toBeNull()
+    expect(outcome.error).toContain('not a row object')
+    expect(runButtonScript(table, "globalThis.__state = { finished: true, rows: 'x' }").rows).toBeNull()
+  })
+
+  test('a script that needs the browser says it only runs in the app', () => {
+    expect(runButtonScript(table, "await fetch('/x')").error).toBe('fetch is not defined. If that is a browser feature such as fetch or setTimeout, the script only runs when the button is pressed in the app')
+    expect(runButtonScript(table, "throw new Error('nope')").error).toBe('nope')
+  })
+
+  test('cannot reach process', () => {
+    const outcome = runButtonScript(table, "throw new Error('got:' + rows.constructor.constructor('return typeof process')())")
+    expect(outcome.error).toBe('got:undefined')
   })
 })

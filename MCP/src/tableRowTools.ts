@@ -107,7 +107,7 @@ export function registerTableRowTools(server: McpServer, { username, canWrite }:
       title: "Add, change, remove and reorder a table's columns",
       description: [
         'One batch of column changes: update sets options on existing columns and renames them, remove deletes columns with everything in them, add creates columns, order puts them in sequence. They apply in that order and a bad name refuses the whole batch. update, remove and before name columns as get_table_config shows them now; order names them as the batch leaves them and has to list every column.',
-        'A rename carries the cells, the total and the width along. Scripts are not rewritten: they read a column as item["Name"], so the result lists every script that mentions a renamed or removed column under scriptsToCheck. Fix those with set_table_script.',
+        'A rename carries the cells, the total and the width along. Scripts are not rewritten: they read a column as item["Name"], so the result lists every script that mentions a renamed or removed column under scriptsToCheck. Fix those with set_table_script, or edit_table_buttons for a button.',
         'This is also how a new Table page gets its first columns. Option values are the ones the app stores, the same ones get_table_config shows.',
         'A table that is open in a browser tab keeps its own copy. After a save here, that tab refuses its own next save and offers to reload.',
       ].join(' '),

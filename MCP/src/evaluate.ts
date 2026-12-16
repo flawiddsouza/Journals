@@ -1,4 +1,5 @@
 import vm from 'node:vm'
+import { countRowChanges } from './rowKinds'
 import type { TableColumn, TableDocument } from './tableDoc'
 
 /**
@@ -24,6 +25,7 @@ export type ScriptTarget =
   | 'rowStyle'
   | 'startup'
   | 'pull'
+  | 'button'
   | 'customFns'
   | 'statsWidget'
 
@@ -36,6 +38,7 @@ const SIGNATURES: Record<Exclude<ScriptTarget, 'customFns'>, string[]> = {
   rowStyle: ['items', 'rowIndex', 'item'],
   startup: ['rows'],
   pull: ['rows', 'integration'],
+  button: ['rows', 'integration'],
   statsWidget: ['items'],
 }
 
@@ -46,6 +49,7 @@ const USES_CUSTOM_FUNCTIONS: Record<ScriptTarget, boolean> = {
   rowStyle: true,
   startup: false,
   pull: false,
+  button: false,
   customFns: true,
   statsWidget: false,
 }
@@ -331,6 +335,7 @@ export function evaluateScript(
   columnName: string | null,
   options: EvaluateOptions = {},
 ): EvaluateResult {
+  if (target === 'button') return evaluateButton(doc, code, options)
   const rowCap = options.rowCap ?? DEFAULT_ROW_CAP
   const params = target === 'customFns' ? ['items'] : SIGNATURES[target]
 
@@ -355,6 +360,139 @@ export function evaluateScript(
 
   const result = runHarness(input, options.timeoutMs ?? DEFAULT_TIMEOUT_MS, doc.items.length)
   return summarise(target, doc, result, rowCap, options)
+}
+
+/**
+ * Runs a Table button's script the way the app does (helpers/tableButtons.js):
+ * as the body of an async function (rows, integration), on a copy of the rows.
+ * It runs here with no network, so integration() throws, and that is reported
+ * as calledIntegration: only the app can press a button that needs one.
+ */
+const BUTTON_HARNESS = `
+(function (input) {
+  var state = { compiled: false, finished: false, calledIntegration: false, error: null, rows: null }
+  globalThis.__state = state
+  var rows = input.items
+  function integration(name) {
+    state.calledIntegration = true
+    throw new Error('integration(' + JSON.stringify(String(name)) + ') can only be reached when the button is pressed in the app')
+  }
+  var fn
+  try {
+    fn = (async function () {}).constructor('rows', 'integration', input.code)
+  } catch (e) {
+    state.finished = true
+    state.error = 'does not compile: ' + String(e && e.message || e)
+    return
+  }
+  state.compiled = true
+  if (input.compileOnly) { state.finished = true; return }
+  fn(rows, integration).then(function () {
+    state.finished = true
+    var plain = rows.every(function (row) { return row && typeof row === 'object' && !Array.isArray(row) })
+    if (plain) state.rows = rows
+    else state.error = 'The script left something in rows that is not a row object'
+  }, function (e) {
+    state.finished = true
+    state.error = String(e && e.message || e)
+  })
+})
+`
+
+export type ButtonRun = {
+  compiled: boolean
+  /** Killed by the timeout, or still waiting on something that never comes. */
+  timedOut: boolean
+  calledIntegration: boolean
+  error: string | null
+  /** The rows as the script left them, when it finished without an error. */
+  rows: Record<string, string>[] | null
+}
+
+/** In the app a button's script runs in the page, so it can use fetch,
+ *  setTimeout or the page itself. None of those exist here, and the bare
+ *  ReferenceError does not say why. */
+function withBrowserHint(error: string | null): string | null {
+  if (!error || !/ is not defined$/.test(error)) return error
+  return `${error}. If that is a browser feature such as fetch or setTimeout, the script only runs when the button is pressed in the app`
+}
+
+export function runButtonScript(doc: TableDocument, code: string, options: { timeoutMs?: number; compileOnly?: boolean } = {}): ButtonRun {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  // As runHarness: the input crosses as a string, the sandbox has no
+  // prototype, and the script's promise callbacks run under the timeout.
+  const sandbox = Object.assign(Object.create(null), {
+    __input: JSON.stringify({ items: doc.items, code, compileOnly: options.compileOnly ?? false }),
+  })
+  const context = vm.createContext(sandbox, { microtaskMode: 'afterEvaluate' })
+  try {
+    vm.runInContext(`(${BUTTON_HARNESS})(JSON.parse(__input))`, context, { timeout: timeoutMs })
+    // Read back in a second run, once the script's awaits have settled, and
+    // serialised inside so nothing from the sandbox's realm comes out.
+    const state = JSON.parse(vm.runInContext('JSON.stringify(__state)', context, { timeout: timeoutMs }) as string) as {
+      compiled: boolean
+      finished: boolean
+      calledIntegration: boolean
+      error: string | null
+      rows: Record<string, string>[] | null
+    }
+    if (!state.finished) {
+      return {
+        compiled: state.compiled,
+        timedOut: true,
+        calledIntegration: state.calledIntegration,
+        error: 'the script never finished: it waits for something that does not come',
+        rows: null,
+      }
+    }
+    // Checked again out here: the script shares the sandbox with __state and
+    // can replace it, so the check inside proves nothing about what comes out.
+    const rows = state.rows
+    if (rows !== null && !(Array.isArray(rows) && rows.every((row) => row !== null && typeof row === 'object' && !Array.isArray(row)))) {
+      return { compiled: true, timedOut: false, calledIntegration: Boolean(state.calledIntegration), error: 'The script left something in rows that is not a row object', rows: null }
+    }
+    return { compiled: Boolean(state.compiled), timedOut: false, calledIntegration: Boolean(state.calledIntegration), error: withBrowserHint(state.error ?? null), rows }
+  } catch (error) {
+    const timedOut = (error as { code?: string })?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT'
+    return {
+      compiled: true,
+      timedOut,
+      calledIntegration: false,
+      error: timedOut ? `did not finish within ${timeoutMs}ms over ${doc.items.length} rows` : String((error as Error)?.message ?? error),
+      rows: null,
+    }
+  }
+}
+
+/** A dry run of a button's script, in the shape evaluate_table_script reports:
+ *  its one output says how many rows it would add, change and remove. */
+function evaluateButton(doc: TableDocument, code: string, options: EvaluateOptions): EvaluateResult {
+  const started = Date.now()
+  const outcome = runButtonScript(doc, code, { timeoutMs: options.timeoutMs })
+  const wallMs = Date.now() - started
+  // A script that calls an integration does something else here than in the
+  // app, even when it catches the refusal, so its rows here say nothing.
+  const integrationOnly = outcome.calledIntegration && !outcome.timedOut
+  let output: string | null = null
+  if (integrationOnly) {
+    output = 'compiles. It calls integrations, so only a press in the app runs it'
+  } else if (outcome.rows) {
+    const { added, changed, removed } = countRowChanges(doc.items, outcome.rows)
+    output = `would add ${added}, change ${changed} and remove ${removed} rows, leaving ${outcome.rows.length}`
+  }
+  const errors = outcome.error && !integrationOnly ? [{ rowIndex: -1, message: outcome.error }] : []
+  return {
+    target: 'button',
+    compiled: outcome.compiled,
+    timedOut: outcome.timedOut,
+    rowsEvaluated: outcome.compiled ? 1 : 0,
+    rowsTotal: doc.items.length,
+    truncated: false,
+    threw: errors.length,
+    errors,
+    sample: output === null ? [] : [{ rowIndex: -1, output }],
+    cost: { wallMs, perRowMs: wallMs, dependencyEntries: 0, projectedFullTable: 0, growsWithRowIndex: false },
+  }
 }
 
 /** Display calculations only, with one cache and one execution budget. */

@@ -79,6 +79,7 @@ function mentions(doc: TableDocument, name: string): string[] {
   if (has(doc.rowStyle)) found.push('rowStyle')
   if (has(doc.startupScript)) found.push('startup')
   if (has(doc.pullScript)) found.push('pull')
+  for (const button of doc.buttons ?? []) if (has(button.script)) found.push(`button ${button.id}`)
   if (has(doc.customFunctions)) found.push('customFns')
   for (const widget of doc.stats?.widgets ?? []) if (has(widget.expression)) found.push(`statsWidget ${widget.id}`)
   return found

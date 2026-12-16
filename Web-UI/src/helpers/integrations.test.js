@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('./fetchPlus.js', () => ({ default: { headers: {} }, refreshLogin: vi.fn() }))
 vi.mock('../../config.js', () => ({ baseURL: 'http://api.test' }))
 
-const { integrationClient, runPullScript } = await import('./integrations.js')
+const { integrationClient, runRowsScript } = await import('./integrations.js')
 
 const encode = (text) => new TextEncoder().encode(text).buffer
 const answering = (status, body, headers = {}) =>
@@ -71,10 +71,10 @@ describe('integrationClient', () => {
     })
 })
 
-describe('runPullScript', () => {
+describe('runRowsScript', () => {
     it('runs on a copy and resolves to the rows as the script left them', async () => {
         const rows = [{ A: '1' }]
-        const result = await runPullScript(
+        const result = await runRowsScript(
             `const answer = await integration('Svc').get('/x')
              rows.push({ A: answer.json().value })`,
             rows,
@@ -85,6 +85,6 @@ describe('runPullScript', () => {
     })
 
     it('refuses rows that are not row objects', async () => {
-        await expect(runPullScript('rows.push(5)', [])).rejects.toThrow('not a row object')
+        await expect(runRowsScript('rows.push(5)', [])).rejects.toThrow('not a row object')
     })
 })

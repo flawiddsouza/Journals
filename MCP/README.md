@@ -105,6 +105,8 @@ open in it.
 | `evaluate_table_script` | Dry run against the real rows. Reports output and cost. Saves nothing. |
 | `set_table_script` | Save one script. Evaluates first, and re-checks dependents when the target is `customFns`. |
 | `edit_table_stats` | The stat cards and charts under the Stats tab: add, retitle, retype, resize, reorder and remove. A widget has to exist before `set_table_script` can fill it. |
+| `edit_table_buttons` | The buttons under a table: add, relabel, rewrite the script, reorder and remove. A script is compile-checked, not run. |
+| `press_table_button` | What pressing a button in the app does: runs its script on the rows and saves what it changed. Refuses a script that calls an integration. |
 | `list_integrations` | The saved integrations: name, base address, the names of the headers each sends (never the values), and the Mini Apps allowed to use each. |
 | `create_integration` | Save a service for scripts to call by name, with the headers every request carries. |
 | `update_integration` | Rename, move the base address or change headers. A header given as null keeps its saved value. |
@@ -204,3 +206,12 @@ A stats widget is the one script that has nowhere to live until something makes
 it. `edit_table_stats` creates it, with or without its expression, and
 `evaluate_table_script` will dry run a candidate with no `widgetId` at all, so
 an expression can be checked before the widget exists.
+
+A button's script runs as the app runs it (`helpers/tableButtons.js`): the body
+of an async `(rows, integration)` on a copy of the rows, applied at once. Here
+it runs in `node:vm` with no network, so `integration()` throws, and
+`press_table_button` refuses a script that called it rather than save what it
+did without its answers. A dry run of such a script only compiles it, as a
+pull script's does. In the app the script runs in the page, so it can also use
+browser features such as `fetch` or `setTimeout`. Here those are missing, and
+the error says the script only runs in the app.

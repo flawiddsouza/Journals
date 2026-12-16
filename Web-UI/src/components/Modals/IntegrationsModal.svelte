@@ -99,7 +99,7 @@ async function disallow(integration, grant) {
     <h2 class="heading">Integrations</h2>
     <p class="int-intro">
         An integration saves a service's address and the headers it needs, such as an API token.
-        A Table's pull script and a Mini App call it by name. The header values stay on the server and are not shown again.
+        A Table's pull script or button and a Mini App call it by name. The header values stay on the server and are not shown again.
     </p>
 
     {#if error}
@@ -157,7 +157,7 @@ async function disallow(integration, grant) {
                 <li>Create a token at github.com, under Settings, Developer settings, Personal access tokens.</li>
                 <li>Name: <code>GitHub</code>. Base address: <code>https://api.github.com</code>.</li>
                 <li>Header <code>Authorization</code> with the value <code>Bearer</code> followed by a space and the token.</li>
-                <li>In a pull script: <code>await integration('GitHub').get('/user/repos')</code></li>
+                <li>In a table's pull or button script: <code>await integration('GitHub').get('/user/repos')</code></li>
             </ol>
         </details>
     {:else}

@@ -1,4 +1,5 @@
 import { diffArrays, diffLines } from 'diff'
+import { diffRowKinds, type Row } from './rowKinds'
 import { type TableDocument } from './tableDoc'
 import { createTableHistorySnapshot, TABLE_HISTORY_TIMEOUT_MS } from './tableHistorySnapshot'
 
@@ -10,50 +11,9 @@ import { createTableHistorySnapshot, TABLE_HISTORY_TIMEOUT_MS } from './tableHis
  * the app's version beside this one.
  */
 
-type Row = Record<string, string>
-
-// An empty cell and a missing one read the same, and key order means nothing.
-function rowKey(row: Row): string {
-  return JSON.stringify(
-    Object.keys(row)
-      .filter((key) => row[key] !== '' && row[key] !== null && row[key] !== undefined)
-      .sort()
-      .map((key) => [key, row[key]]),
-  )
-}
-
-type RowChange = { type: 'same' | 'add' | 'remove' | 'change' }
-
-/** rowDiff.js diffRows, reduced to the order of changes. A run of removed rows
- *  followed by added ones is read as rows changed in place, paired in order. */
-function diffRowKinds(before: Row[], after: Row[]): RowChange[] {
-  const parts = diffArrays(before.map(rowKey), after.map(rowKey))
-  const changes: RowChange[] = []
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]!
-    if (!part.added && !part.removed) {
-      for (let k = 0; k < part.value.length; k++) changes.push({ type: 'same' })
-      continue
-    }
-    const next = parts[i + 1]
-    let removedCount = part.removed ? part.value.length : 0
-    let addedCount = part.added ? part.value.length : 0
-    if (next && (next.added || next.removed) && next.added !== part.added) {
-      if (next.removed) removedCount = next.value.length
-      else addedCount = next.value.length
-      i++
-    }
-    const paired = Math.min(removedCount, addedCount)
-    for (let k = 0; k < paired; k++) changes.push({ type: 'change' })
-    for (let k = paired; k < removedCount; k++) changes.push({ type: 'remove' })
-    for (let k = paired; k < addedCount; k++) changes.push({ type: 'add' })
-  }
-  return changes
-}
-
 const COLUMN_FIELDS = ['label', 'type', 'expression', 'wrap', 'align', 'autocomplete', 'filterable', 'style'] as const
 const TEXT_SETTINGS = ['note', 'startupScript', 'pullScript', 'customFunctions', 'rowStyle'] as const
-const OTHER_SETTINGS = ['totals', 'stats', 'widths'] as const
+const OTHER_SETTINGS = ['totals', 'stats', 'buttons', 'widths'] as const
 
 // The app saves stats as { widgets: [] } before any widget exists, so an
 // object of empty things is as empty as a missing one.

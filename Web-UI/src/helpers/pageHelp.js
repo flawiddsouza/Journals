@@ -319,6 +319,11 @@ const pageTypeHelp = {
                         description:
                             'Runs the pull script from Configure Table, which can bring in rows from a service saved under Integrations in the sidebar. You see the rows it would add, change or remove, and only what you keep is saved.',
                     },
+                    {
+                        name: 'Buttons',
+                        description:
+                            'Buttons under the table, added in Configure Table. Each runs its own script, which picks the rows to fill or update and can call Integrations. The change is applied at once, and Ctrl/Cmd+Z undoes it.',
+                    },
                 ],
             },
         ],

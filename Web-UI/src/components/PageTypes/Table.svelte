@@ -16,6 +16,9 @@ let startupScript = ''
 // Run only when the person presses Pull, and only saved once they have seen
 // its diff (TablePullModal.svelte).
 let pullScript = ''
+// [{ id, label, script }] shown under the table. A press runs the script on
+// the rows and applies what it changed at once (helpers/tableButtons.js).
+let buttons = []
 let customFunctions = ''
 let note = ''
 let stats = { widgets: [] }
@@ -100,6 +103,7 @@ $: if (pageContentOverride) {
     rowStyle = parsedPage.rowStyle
     startupScript = parsedPage.startupScript
     pullScript = parsedPage.pullScript || ''
+    buttons = parsedPage.buttons || []
     customFunctions = parsedPage.customFunctions
     note = parsedPage.note || ''
 
@@ -147,6 +151,7 @@ function fetchPage(pageIdRequested) {
     filterDropdown = { show: false, columnName: null, position: { top: 0, left: 0 } }
     overflowCount = 0
     pageScrollPositions.clear()
+    clearButtonStatus()
     // end of reset variables on page change
     fetchTablePageContent(pageIdRequested).then((response) => {
         if (requestId !== fetchRequestId || pageIdRequested !== pageId || pageContentOverride !== undefined) return
@@ -160,6 +165,7 @@ function fetchPage(pageIdRequested) {
                   rowStyle: '',
                   startupScript: '',
                   pullScript: '',
+                  buttons: [],
                   customFunctions: '',
                   note: '',
               }
@@ -172,6 +178,7 @@ function fetchPage(pageIdRequested) {
             ? parsedResponse.startupScript
             : ''
         pullScript = parsedResponse.pullScript || ''
+        buttons = parsedResponse.buttons || []
         customFunctions = parsedResponse.customFunctions
             ? parsedResponse.customFunctions
             : ''
@@ -253,6 +260,7 @@ function queueSavePageContent() {
             rowStyle,
             startupScript,
             pullScript,
+            buttons,
             customFunctions,
             note,
             stats,
@@ -293,6 +301,8 @@ $: if (items) {
     startupScript = startupScript
 
     pullScript = pullScript
+
+    buttons = buttons
 
     customFunctions = customFunctions
 
@@ -1131,6 +1141,7 @@ function copyConfiguration() {
         rowStyle,
         startupScript,
         pullScript,
+        buttons,
         customFunctions,
         note,
     })
@@ -1165,6 +1176,8 @@ async function pasteConfiguration() {
         rowStyle = parsedClipboardText.rowStyle
         startupScript = parsedClipboardText.startupScript
         pullScript = parsedClipboardText.pullScript || ''
+        // Fresh ids, so a table pasted from another keeps no link to its buttons.
+        buttons = (parsedClipboardText.buttons || []).map((button) => ({ ...button, id: crypto.randomUUID() }))
         customFunctions = parsedClipboardText.customFunctions
         note = parsedClipboardText.note || ''
         editorKey++
@@ -1375,7 +1388,7 @@ function insertTablePageLink(page) {
 let aiOpen = false
 let aiInitialContext = ''
 let aiCodeContext = { html: '', css: '', js: '', modules: [] }
-let aiTarget = null // { type: 'computed'|'total'|'colStyle'|'rowStyle'|'startup'|'customFns', columnIndex?, columnName? }
+let aiTarget = null // { type: 'computed'|'total'|'colStyle'|'rowStyle'|'startup'|'pull'|'button'|'customFns', columnIndex?, columnName?, buttonId? }
 // Single key to force-refresh all code-mirror editors when external updates occur
 let editorKey = 0
 
@@ -1526,6 +1539,12 @@ function openAIFor(target) {
             `Field: Pull Script\nRuntime: Runs when the user presses Pull, as an async function (rows, integration). Top-level await works.\nVariables: rows (a copy of the table's rows, keyed by column name, values are HTML strings) – mutate it to add/update/remove rows. integration(name) returns a client for an integration the user saved under Integrations in the sidebar: get(path), delete(path), post(path, body), put(path, body), patch(path, body). path is relative to the integration's base address, or a full address under it such as a pagination link. Each resolves to { status, ok, headers, body, text(), json(), arrayBuffer(), blob() }, where body is the text, and throws on a non-2xx status. A request body may be a string, bytes (an ArrayBuffer, a typed array, a Blob or a File) or an object, which is sent as JSON. The integration adds its own secret headers.\nContract: Do not return a value. The user sees a diff of the rows before anything is saved, so skip rows that are already there rather than re-adding them.\nSchema columns available: ${JSON.stringify(colList)}.` +
             schema
         current = pullScript || ''
+    } else if (target.type === 'button') {
+        const button = buttons.find((b) => b.id === target.buttonId)
+        ctx =
+            `Field: Button Script\nButton: ${button?.label || '(no label yet)'}\nRuntime: Runs when the user presses this button under the table, as an async function (rows, integration). Top-level await works.\nVariables: rows (a copy of the table's rows, keyed by column name, values are HTML strings) – mutate it to add/update/remove rows. The script decides which rows to change, for example only rows whose Status is empty. integration(name) returns a client for an integration the user saved under Integrations in the sidebar: get(path), delete(path), post(path, body), put(path, body), patch(path, body). Each resolves to { status, ok, headers, body, text(), json(), arrayBuffer(), blob() } and throws on a non-2xx status.\nContract: Do not return a value. What the script changes is applied to the table at once, with no review, as one step the user can undo with Ctrl+Z, so leave rows it should not touch as they are.\nSchema columns available: ${JSON.stringify(colList)}.` +
+            schema
+        current = button?.script || ''
     } else if (target.type === 'customFns') {
         ctx =
             `Field: Custom Functions\nRuntime: This code is prepended to all evaluated expressions (computed/totals/styles).\nGuidance: Write small pure helpers that operate on raw values. Callers may pass HTML-containing strings; consider providing helpers like asText(v) and asNumber(v).\nContract: Define pure helper functions only (e.g., function sum(a,b){return a+b}). Do not execute side effects on load.` +
@@ -1572,6 +1591,13 @@ function handleAIApply(event) {
     } else if (aiTarget.type === 'pull') {
         pullScript = js
         editorKey++
+    } else if (aiTarget.type === 'button') {
+        const button = buttons.find((b) => b.id === aiTarget.buttonId)
+        if (button) {
+            button.script = js
+            buttons = buttons
+            editorKey++
+        }
     } else if (aiTarget.type === 'customFns') {
         customFunctions = js
         editorKey++
@@ -1615,6 +1641,7 @@ const unsubEventStore = eventStore.subscribe((event) => {
 onDestroy(unsubEventStore)
 
 import TablePullModal from '../Modals/TablePullModal.svelte'
+import { describeButtonResult, newTableButton, runTableButton, runnableButtons } from '../../helpers/tableButtons.js'
 
 let showPullModal = false
 // What the table held when the pull started, to catch an edit that got in
@@ -1657,6 +1684,129 @@ function applyPull(event) {
     currentPage = lastPage
     refreshTableStructure()
 }
+
+// The button whose script is running, and what the last press did, shown
+// beside the buttons. A press that went through says so for a moment; a
+// failure stays until the next press.
+let buttonRunning = null
+let buttonRunningShown = false
+let buttonStatus = null
+let buttonStatusTimer = null
+let buttonRunningTimer = null
+// Moves on with every press and page change, so a script that finishes
+// after either has nothing left to report to.
+let buttonPress = 0
+const BUTTON_RUNNING_DELAY_MS = 400
+const BUTTON_DONE_SHOWN_MS = 4000
+
+$: shownButtons = runnableButtons(buttons)
+$: showButtonsRow = loaded && !viewOnly && pageContentOverride === undefined && shownButtons.length > 0
+
+function clearButtonStatus() {
+    buttonPress++
+    clearTimeout(buttonStatusTimer)
+    clearTimeout(buttonRunningTimer)
+    buttonRunning = null
+    buttonRunningShown = false
+    buttonStatus = null
+}
+onDestroy(clearButtonStatus)
+
+function showButtonStatus(button, text, failed) {
+    buttonStatus = { buttonId: button.id, text, failed }
+    clearTimeout(buttonStatusTimer)
+    if (!failed) {
+        const shown = buttonStatus
+        buttonStatusTimer = setTimeout(() => {
+            if (buttonStatus === shown) buttonStatus = null
+        }, BUTTON_DONE_SHOWN_MS)
+    }
+}
+
+async function pressTableButton(button) {
+    if (buttonRunning || !canEditTable()) return
+    clearButtonStatus()
+    const press = buttonPress
+    buttonRunning = button.id
+    // A script that answers at once never shows that it is running.
+    buttonRunningTimer = setTimeout(() => {
+        if (press === buttonPress) buttonRunningShown = true
+    }, BUTTON_RUNNING_DELAY_MS)
+    const base = JSON.stringify(items)
+    let result = null
+    let failure = null
+    try {
+        result = await runTableButton(button.script, items)
+    } catch (error) {
+        console.error('table button script failed', error)
+        failure = error?.message || String(error)
+    }
+    if (press !== buttonPress) return
+    clearTimeout(buttonRunningTimer)
+    buttonRunning = null
+    buttonRunningShown = false
+    if (failure !== null) {
+        showButtonStatus(button, `The script failed: ${failure}`, true)
+        return
+    }
+    if (!canEditTable()) return
+    if (JSON.stringify(items) !== base) {
+        showButtonStatus(button, 'The table changed while the script ran, so nothing was applied. Press the button again.', true)
+        return
+    }
+    const message = describeButtonResult(result)
+    if (!result.added && !result.changed && !result.removed) {
+        showButtonStatus(button, message, false)
+        return
+    }
+    applyButtonRows(result.rows)
+    showButtonStatus(button, message, false)
+}
+
+function applyButtonRows(rowsFromScript) {
+    // Keep one row to type in, as deleting the last row does.
+    const rows = rowsFromScript.length ? rowsFromScript : [emptyRow()]
+    const beforeFocus = captureTableFocus(items.at(-1))
+    const afterFocus = rows.includes(beforeFocus.row)
+        ? beforeFocus
+        : { row: rows.at(-1), columnName: beforeFocus.columnName }
+    const pagesAfter = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
+    // One undoable step, recorded like any other row edit.
+    tableHistory.recordRows({
+        index: 0, before: items.slice(), after: rows.slice(),
+        previousRow: undefined, nextRow: undefined,
+        beforeFocus, afterFocus,
+        beforeView: { currentPage, overflowCount },
+        afterView: { currentPage: Math.min(currentPage, pagesAfter), overflowCount: 0 },
+    })
+    items.splice(0, items.length, ...rows)
+    overflowCount = 0
+    currentPage = Math.min(currentPage, pagesAfter)
+    refreshTableStructure()
+}
+
+function addTableButton() {
+    const button = newTableButton()
+    buttons = [...buttons, button]
+    tick().then(() => document.querySelector(`[data-button-label="${button.id}"]`)?.focus())
+}
+
+function moveTableButton(index, offset) {
+    const target = index + offset
+    if (target < 0 || target >= buttons.length) return
+    const next = buttons.slice()
+    ;[next[index], next[target]] = [next[target], next[index]]
+    buttons = next
+}
+
+async function deleteTableButton(button) {
+    const name = button.label.trim() ? `“${button.label.trim()}”` : 'this untitled button'
+    const withScript = button.script.trim() ? ' and its script' : ''
+    if (!(await showConfirm(`Delete ${name}${withScript}? The table's rows stay as they are.`, { confirmLabel: 'Delete', danger: true }))) {
+        return
+    }
+    buttons = buttons.filter((b) => b.id !== button.id)
+}
 </script>
 
 <svelte:window on:click={handleWindowClick} />
@@ -1677,7 +1827,7 @@ function applyPull(event) {
             on:paste={handlePaste}
             on:keydown={handleTableHistoryKeydown}
             tabindex="-1"
-            class="editable-table {note && note.trim() ? 'has-note' : ''}"
+            class="editable-table {(note && note.trim()) || showButtonsRow ? 'has-content-below' : ''}"
             bind:this={editableTable}
             {style}
         >
@@ -1878,6 +2028,38 @@ function applyPull(event) {
                     on:click={() => goToPage(totalPages)}
                     disabled={currentPage === totalPages}>⏭︎</button
                 >
+            </div>
+        {/if}
+        {#if showButtonsRow}
+            {@const pressed = buttons.find((b) => b.id === (buttonRunning ?? buttonStatus?.buttonId))}
+            <!-- With several buttons the status names the one it is about. -->
+            {@const pressedName = shownButtons.length > 1 && pressed ? `${pressed.label.trim() || 'Untitled button'}: ` : ''}
+            <!-- Undo reaches the table from the button just pressed. -->
+            <!-- svelte-ignore a11y-no-static-element-interactions -->
+            <div class="table-buttons" class:table-buttons--last={!(note && note.trim())} on:keydown={handleTableHistoryKeydown}>
+                {#each shownButtons as button (button.id)}
+                    <!-- aria-disabled, not disabled: a disabled button drops
+                         focus to the page, and Ctrl+Z would no longer reach
+                         the table. pressTableButton ignores a second press. -->
+                    <button
+                        type="button"
+                        class="btn-sm"
+                        aria-disabled={buttonRunningShown}
+                        aria-busy={buttonRunning === button.id}
+                        on:click={() => pressTableButton(button)}
+                    >{button.label.trim() || 'Untitled button'}</button>
+                {/each}
+                <span
+                    class="table-buttons-status"
+                    class:table-buttons-status--failed={!buttonRunningShown && buttonStatus?.failed}
+                    role="status"
+                >
+                    {#if buttonRunningShown}
+                        {pressedName}Running…
+                    {:else if buttonStatus}
+                        {pressedName}{buttonStatus.text}
+                    {/if}
+                </span>
             </div>
         {/if}
         {#if note && note.trim()}
@@ -2303,6 +2485,61 @@ for (const commit of answer.json().reverse()) {
             </details>
         </div>
 
+        <div class="config-heading mt-1em">Buttons</div>
+        <div class="config-area-font-size">
+            {#each buttons as button, index (button.id)}
+                <div class="config-button">
+                    <div class="config-button-row">
+                        <input
+                            class="input config-button-label"
+                            type="text"
+                            aria-label="Button label"
+                            placeholder="Button label"
+                            data-button-label={button.id}
+                            bind:value={button.label}
+                        />
+                        <button class="btn-sm" type="button" disabled={index === 0} on:click={() => moveTableButton(index, -1)}>Move Up</button>
+                        <button class="btn-sm" type="button" disabled={index === buttons.length - 1} on:click={() => moveTableButton(index, 1)}>Move Down</button>
+                        <button class="btn-sm" type="button" on:click={() => openAIFor({ type: 'button', buttonId: button.id })}>Ask AI</button>
+                        <button class="btn-sm" type="button" on:click={() => deleteTableButton(button)}>Delete</button>
+                    </div>
+                    {#key editorKey + ':button:' + button.id}
+                        <code-mirror
+                            value={button.script}
+                            on:input={(e) => {
+                                button.script = e.target.value
+                                buttons = buttons
+                            }}
+                            style="border: 1px solid darkgray"
+                        ></code-mirror>
+                    {/key}
+                </div>
+            {/each}
+            <button class="btn-sm" type="button" on:click={addTableButton}>Add Button</button>
+        </div>
+        <div class="config-area-note">
+            Each button shows under the table once it has a script. Pressing it
+            runs the script, and what it changes is applied at once.
+            Ctrl/Cmd+Z undoes it.<br />
+            Available variables: <code>rows</code> (a copy to change, so the
+            script picks which rows to fill or update) and
+            <code>integration(name)</code>. <code>await</code> works.
+            <details>
+                <summary style="cursor: pointer; user-select: none;"
+                    >Click here to see an example that fills in empty cells</summary
+                >
+                <code style="white-space: pre-wrap;"
+                    >{`// Only rows with no Status yet
+for (const row of rows) {
+    const status = String(row['Status'] ?? '').replace(/<[^>]*>/g, '').trim()
+    if (status === '') {
+        row['Status'] = 'To do'
+    }
+}`}</code
+                >
+            </details>
+        </div>
+
         <div class="config-heading mt-1em editor-row">
             <span>Custom Functions</span><button
                 class="btn-sm"
@@ -2524,7 +2761,8 @@ table td > div[contenteditable] {
     margin-bottom: 7.4em;
 }
 
-.editable-table.has-note {
+/* The buttons or the note below take the scroll room instead. */
+.editable-table.has-content-below {
     margin-bottom: 0;
 }
 
@@ -2547,6 +2785,53 @@ table td > div[contenteditable] {
     border: 1px solid var(--border-table);
     background: transparent;
     padding: 2px 6px;
+}
+
+.config-button {
+    margin-bottom: 0.75em;
+}
+
+.config-button-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em;
+    margin-bottom: 0.4em;
+}
+
+.config-button-label {
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
+.table-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em;
+    margin-top: 1em;
+}
+
+/* The scroll room below the table, which the note takes when there is one. */
+.table-buttons--last {
+    margin-bottom: 7.4em;
+}
+
+.table-buttons .btn-sm[aria-disabled='true'],
+.table-buttons .btn-sm[aria-disabled='true']:hover {
+    opacity: 0.3;
+    cursor: not-allowed;
+}
+
+.table-buttons-status {
+    font-size: 0.9em;
+    opacity: 0.8;
+    white-space: pre-wrap;
+}
+
+.table-buttons-status--failed {
+    color: var(--color-danger);
+    opacity: 1;
 }
 
 .pager-jump {
@@ -2678,6 +2963,7 @@ table td > div[contenteditable] {
     }
 
     .pager,
+    .table-buttons,
     .table-note {
         width: calc(100vw - 3rem);
     }

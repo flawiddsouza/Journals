@@ -4,7 +4,9 @@ import { registerDocTools } from './docTools'
 import { registerFileTools } from './fileTools'
 import { registerHistoryTools } from './historyTools'
 import { registerIntegrationTools } from './integrationTools'
-import { evaluateScript, type ScriptTarget } from './evaluate'
+import { evaluateScript, runButtonScript, type ScriptTarget } from './evaluate'
+import { countRowChanges } from './rowKinds'
+import { editButtons, findButton, rowsAfterPress } from './tableButtons'
 import { registerMiniAppTools } from './miniAppTools'
 import { SCOPES } from './oauth'
 import { registerPageTools } from './pageTools'
@@ -43,6 +45,7 @@ const TARGETS = [
   'rowStyle',
   'startup',
   'pull',
+  'button',
   'customFns',
   'statsWidget',
 ] as const
@@ -66,6 +69,8 @@ const CONTRACTS: Record<ScriptTarget, string> = {
     "Runs once on load as new Function('rows', code). Mutate the rows array to add, update or remove rows. Return nothing. No network access. The app saves the rows back when the script changed them, so a mutation persists and opening the page is enough to move its revision on.",
   pull:
     "Runs when the person presses Pull in the app, as an async function (rows, integration), so await works. rows is a copy of the table's rows: mutate it to add, update or remove rows, and return nothing. integration(name) is a client for a service the person saved under Integrations, with get(path), delete(path), post(path, body), put(path, body) and patch(path, body); path is relative to the integration's base address, or a full address under it such as a pagination link. Each resolves to { status, ok, headers, body, text(), json(), arrayBuffer(), blob() }, where body is the text, and throws on a non-2xx status. A request body may be a string, bytes (an ArrayBuffer, a typed array, a Blob or a File) or an object, which is sent as JSON. The integration adds its own secret headers. The app shows the diff of rows and saves only what the person keeps, so skip rows already in the table rather than adding them again. A dry run here only compiles it.",
+  button:
+    "A button under the table, made with edit_table_buttons. Runs when the person presses it, as an async function (rows, integration), so await works, with the same rows and integration(name) as a pull script. The script decides which rows to fill or update: mutate rows in place and return nothing. What it changes is applied at once, with no review, as one step the person can undo, so leave rows it should not touch as they are. A dry run here runs it on a copy and reports how many rows it would add, change and remove, except a script that calls integrations, which only compiles here. press_table_button presses it. Here it runs as plain JavaScript, so one that uses a browser feature such as fetch or setTimeout runs only when the person presses it in the app.",
   customFns:
     'Prepended to every computed, total, colStyle and rowStyle expression on the page. Define pure helpers only, no side effects on load. Note it is NOT prepended to stats widget expressions.',
   statsWidget:
@@ -99,6 +104,11 @@ function resolveTarget(
   if (target === 'startup') return { columnName: null, current: doc.startupScript ?? '' }
   if (target === 'pull') return { columnName: null, current: doc.pullScript ?? '' }
   if (target === 'customFns') return { columnName: null, current: doc.customFunctions ?? '' }
+  if (target === 'button') {
+    // A dry run needs no button, so a script can be checked before one exists.
+    if (!forWrite) return { columnName: null, current: '' }
+    throw new ToolError("A button's script is saved with edit_table_buttons, which also gives it a label and a place.")
+  }
 
   if (target === 'statsWidget') {
     // The expression is called with items alone, so a dry run needs no widget:
@@ -136,6 +146,7 @@ function applyScript(
   if (target === 'startup') return void (doc.startupScript = code)
   if (target === 'pull') return void (doc.pullScript = code)
   if (target === 'customFns') return void (doc.customFunctions = code)
+  if (target === 'button') throw new ToolError("A button's script is saved with edit_table_buttons")
   if (target === 'statsWidget') {
     const widget = doc.stats?.widgets?.find((w) => w.id === widgetId)
     if (!widget) throw new ToolError(`No stats widget with id ${widgetId}`)
@@ -189,7 +200,7 @@ function buildServer(username: string, scopes: string[], origin: string) {
         'FlatPage, FlatPageV2 and TaskList: get_page shows the page as numbered lines, edit_page replaces or inserts lines.',
         'Files and images on any page: create_file_upload mints a link to send a file to, and its response carries the markup to insert; list_page_files and create_file_download read them back.',
         'MiniApp: get_mini_app, then set_mini_app_files for the code and set_mini_app_data for what the app has stored.',
-        'Table: get_table_rows reads the data, edit_table_rows changes it, edit_table_columns shapes the columns and edit_table_stats the stat cards and charts. For the JavaScript behind a table, get_table_config shows every script on the page plus per-column profiles. Always evaluate_table_script before set_table_script: it runs the candidate against the real rows and reports both the output and the cost, which is the only way to catch an expression that is correct but degrades the page.',
+        'Table: get_table_rows reads the data, edit_table_rows changes it, edit_table_columns shapes the columns, edit_table_stats the stat cards and charts, and edit_table_buttons the buttons under the table, which press_table_button presses. For the JavaScript behind a table, get_table_config shows every script on the page plus per-column profiles. Always evaluate_table_script before set_table_script: it runs the candidate against the real rows and reports both the output and the cost, which is the only way to catch an expression that is correct but degrades the page.',
         'Integrations are saved services that pull scripts and Mini Apps call by name: list_integrations, create_integration, update_integration and delete_integration manage them, call_integration shows what a service answers, and revoke_integration_grant takes one away from a Mini App.',
         'Every save needs the revision from the matching get tool and is refused if the page changed since, in the app or anywhere else, so read again after a refusal. Each save writes a page history entry: get_page_history shows what a save changed, and restore_page_history puts an earlier version back.',
         CELL_HTML_NOTE,
@@ -204,7 +215,7 @@ function buildServer(username: string, scopes: string[], origin: string) {
     {
       title: 'Read a table\'s scripts and column profiles',
       description: [
-        'The whole logic graph for one Table page: every column with its type, expression and style, plus totals, rowStyle, startupScript, pullScript, customFunctions and stats widgets.',
+        'The whole logic graph for one Table page: every column with its type, expression and style, plus totals, rowStyle, startupScript, pullScript, buttons (each with its id, label and script), customFunctions and stats widgets.',
         'Also returns a profile per column (distinct counts, inferred kind, how many values fail to parse) and a deliberately chosen sample of rows, including the empty, longest and unparseable ones.',
         'It returns a sample, not the data: use get_table_rows to read rows. For writing a script the profile answers more than the rows would.',
         'contracts says, per script target, how the app calls the script and what it has to return. Read it before writing one.',
@@ -228,6 +239,7 @@ function buildServer(username: string, scopes: string[], origin: string) {
           rowStyle: doc.rowStyle ?? '',
           startupScript: doc.startupScript ?? '',
           pullScript: doc.pullScript ?? '',
+          buttons: doc.buttons ?? [],
           customFunctions: doc.customFunctions ?? '',
           note: doc.note ?? '',
           statsWidgets: doc.stats?.widgets ?? [],
@@ -460,6 +472,112 @@ function buildServer(username: string, scopes: string[], origin: string) {
 
         const saved = await savePage(username, loaded, JSON.stringify(loaded.doc))
         return { saved: true, revision: saved, ...summary, expressionsFailing: failed }
+      })
+    },
+  )
+
+  server.registerTool(
+    'edit_table_buttons',
+    {
+      title: 'Add, change, remove and reorder the buttons under a table',
+      description: [
+        "One batch of changes to the buttons under a Table page. Pressing a button runs its script on the rows and the app applies what it changed at once. update changes a button's label or script, remove deletes buttons with their scripts, add creates them, order puts them in sequence. They apply in that order and a bad id refuses the whole batch.",
+        'update, remove and before name buttons by the id get_table_config reports. order names them as the batch leaves them and has to list every button. A new button is given its id here, so place one with before rather than ordering it in the same batch.',
+        'The app shows a button only once it has a script. How a script is called is under contracts.button in get_table_config. Dry run a script with evaluate_table_script, target button, first. A script that does not compile is refused unless force is set.',
+        'Removing a button leaves the rows as they are.',
+      ].join(' '),
+      inputSchema: z.object({
+        page: pageSchema,
+        revision: revisionSchema,
+        update: z
+          .array(
+            z.object({
+              button: z.string().describe('Button id from get_table_config'),
+              label: z.string().optional().describe('The text on the button, one line'),
+              script: z.string().optional().describe('The full replacement script, not a diff'),
+            }),
+          )
+          .optional(),
+        remove: z.array(z.string()).optional().describe('Button ids to delete, with their scripts'),
+        add: z
+          .array(
+            z.object({
+              label: z.string().describe('The text on the button, one line'),
+              script: z.string().optional().describe('Leave out to add the button empty and fill it later. It shows in the app once it has one'),
+              before: z.string().optional().describe('Insert before this button id. Default: at the end'),
+            }),
+          )
+          .optional(),
+        order: z.array(z.string()).optional().describe('Every button id, in the order they should appear'),
+        force: z.boolean().optional().describe('Save even though a script does not compile. Does not bypass the revision check'),
+      }),
+      annotations: { ...mutates, destructiveHint: true, idempotentHint: false },
+    },
+    async ({ page, revision, update, remove, add, order, force }) => {
+      if (!canWrite) return writeDenied
+      return run(async () => {
+        const loaded = await loadTable(username, page)
+        assertWritable(loaded, revision, startupHint(loaded.doc))
+        const summary = editButtons(loaded.doc, { update, remove, add, order })
+
+        // Compiled only: running a script here would press the button.
+        const failing: { button: string; label: string; message: string }[] = []
+        for (const button of loaded.doc.buttons ?? []) {
+          const touched = update?.some((u) => u.button === button.id && u.script !== undefined) || summary.added.includes(button.id)
+          if (!touched || !button.script.trim()) continue
+          const outcome = runButtonScript(loaded.doc, button.script, { compileOnly: true })
+          if (!outcome.compiled) failing.push({ button: button.id, label: button.label, message: outcome.error ?? 'unknown' })
+        }
+        if (failing.length && !force) {
+          // By label: nothing is saved, so a button this batch was adding has no id.
+          throw new ToolError(`Not saved: ${failing.map((f) => `${f.label || 'a button with no label'}: ${f.message}`).join('; ')}. Pass force to save anyway.`)
+        }
+
+        const saved = await savePage(username, loaded, JSON.stringify(loaded.doc))
+        return { saved: true, revision: saved, ...summary, scriptsFailing: failing }
+      })
+    },
+  )
+
+  server.registerTool(
+    'press_table_button',
+    {
+      title: 'Press a button under a table',
+      description: [
+        "Does what pressing the button in the app does: runs its script on the page's rows and saves what it changed, as one save with a page history entry. Reports how many rows were added, changed and removed. When nothing changed, nothing is saved.",
+        'A script that calls integration() cannot run here, since only the app reaches integrations. That is refused with nothing saved: ask the person to press it in the app, or make the change with edit_table_rows.',
+        'Dry run first with evaluate_table_script, target button, and the button\'s script, to see what a press would change.',
+      ].join(' '),
+      inputSchema: z.object({
+        page: pageSchema,
+        revision: revisionSchema,
+        button: z.string().describe('Button id from get_table_config'),
+      }),
+      annotations: { ...mutates, destructiveHint: true, idempotentHint: false },
+    },
+    async ({ page, revision, button: buttonId }) => {
+      if (!canWrite) return writeDenied
+      return run(async () => {
+        const loaded = await loadTable(username, page)
+        assertWritable(loaded, revision, startupHint(loaded.doc))
+        const button = findButton(loaded.doc, buttonId)
+        if (!button.script.trim()) {
+          throw new ToolError(`${button.label || 'This button'} has no script yet, so the app does not show it. Give it one with edit_table_buttons.`)
+        }
+        const outcome = runButtonScript(loaded.doc, button.script)
+        if (outcome.calledIntegration && !outcome.timedOut) {
+          throw new ToolError(`Not pressed: ${button.label || 'this button'} calls integration(), which only the app can reach. Ask the person to press it in the app, or make the same change with edit_table_rows.`)
+        }
+        if (!outcome.rows) {
+          throw new ToolError(`Not pressed: the script failed: ${outcome.error ?? 'unknown'}. Nothing was saved.`)
+        }
+        const counts = countRowChanges(loaded.doc.items, outcome.rows)
+        if (!counts.added && !counts.changed && !counts.removed) {
+          return { saved: false, revision: loaded.revision, ...counts, rowCount: loaded.doc.items.length, note: 'No rows changed, so nothing was saved.' }
+        }
+        loaded.doc.items = rowsAfterPress(loaded.doc, outcome.rows)
+        const saved = await savePage(username, loaded, JSON.stringify(loaded.doc))
+        return { saved: true, revision: saved, ...counts, rowCount: loaded.doc.items.length }
       })
     },
   )

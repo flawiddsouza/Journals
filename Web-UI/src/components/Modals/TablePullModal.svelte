@@ -3,7 +3,7 @@
 // reaches the table until the person has seen it and picked what to keep.
 import { createEventDispatcher, onMount } from 'svelte'
 import Modal from '../Modal.svelte'
-import { runPullScript } from '../../helpers/integrations.js'
+import { runRowsScript } from '../../helpers/integrations.js'
 import { applyRowDiff, diffRows } from '../../helpers/rowDiff.js'
 import { cellTextLines } from '../../helpers/cellText.js'
 
@@ -23,7 +23,7 @@ async function pull() {
     state = 'running'
     failure = ''
     try {
-        const proposed = await runPullScript(script, rows)
+        const proposed = await runRowsScript(script, rows)
         // The full list, unchanged rows included, is what Apply works from.
         allChanges = diffRows(rows, proposed)
         changes = allChanges.filter((change) => change.type !== 'same')

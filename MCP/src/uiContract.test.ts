@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 // The app's own modules, not copies.
 import { createTableComputeEngine } from '../../Web-UI/src/helpers/tableComputeEngine.js'
 import { createEmptyTaskListDocument, taskTextToItems } from '../../Web-UI/src/helpers/taskList.js'
+import { diffRows } from '../../Web-UI/src/helpers/rowDiff.js'
 import { diffTableContent } from '../../Web-UI/src/helpers/tableHistoryDiff.js'
 import { TABLE_HISTORY_TIMEOUT_MS as UI_HISTORY_TIMEOUT_MS } from '../../Web-UI/src/helpers/tableHistoryDiffLoader.js'
 import { evaluateScript } from './evaluate'
@@ -12,6 +13,7 @@ import { MAX_MODULES } from './miniApp'
 import { diffTableDocuments } from './pageHistory'
 import { TABLE_HISTORY_TIMEOUT_MS } from './tableHistorySnapshot'
 import { PAGE_TYPES } from './pageTypes'
+import { countRowChanges } from './rowKinds'
 import { COLUMN_OPTIONS } from './tableColumns'
 import { type TableDocument, parseTableDocument } from './tableDoc'
 import { WIDGET_OPTIONS } from './tableStats'
@@ -272,6 +274,38 @@ describe("the app's table history view and get_page_history agree (pageHistory.t
     )
     expect(ours.settings.map((s) => [s.before, s.after])).toEqual(fromApp.settings.map((s: { before: string; after: string }) => [s.before, s.after]))
     expect(ours.settingsOther).toHaveLength(fromApp.settingsOther.length)
+  })
+})
+
+describe("the app's table buttons and press_table_button agree (evaluate.ts runButtonScript, tableButtons.ts)", () => {
+  test('a script is the body of an async (rows, integration) run on a copy', () => {
+    expect(ui('helpers/integrations.js')).toContain("await new AsyncFunction('rows', 'integration', code)(copy, makeClient)")
+    expect(ui('helpers/integrations.js')).toContain('const copy = structuredClone(rows)')
+    expect(ui('components/PageTypes/Table.svelte')).toContain('result = await runTableButton(button.script, items)')
+  })
+
+  test('a button shows once it has a script, and a press that empties the table keeps one row', () => {
+    expect(ui('helpers/tableButtons.js')).toContain('(buttons ?? []).filter((button) => button.script?.trim())')
+    expect(ui('components/PageTypes/Table.svelte')).toContain('const rows = rowsFromScript.length ? rowsFromScript : [emptyRow()]')
+  })
+
+  test('rows added, changed and removed are counted as the app counts them', () => {
+    const before = [{ A: '1' }, { A: '2' }, { A: '3' }, { A: '4' }]
+    const cases: Record<string, string>[][] = [
+      [{ A: '1' }, { A: '2x' }, { A: '3' }, { A: '4' }, { A: '5' }],
+      [{ A: '4' }],
+      [{ A: '0' }, { A: '1', B: '' }, { A: '3' }],
+      [],
+    ]
+    for (const after of cases) {
+      const fromApp = { added: 0, changed: 0, removed: 0 }
+      for (const change of diffRows(before, after)) {
+        if (change.type === 'add') fromApp.added++
+        else if (change.type === 'change') fromApp.changed++
+        else if (change.type === 'remove') fromApp.removed++
+      }
+      expect(countRowChanges(before, after)).toEqual(fromApp)
+    }
   })
 })
 
