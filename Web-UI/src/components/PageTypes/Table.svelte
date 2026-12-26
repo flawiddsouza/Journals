@@ -612,6 +612,8 @@ function getSelectionTextInfo(el) {
     var atStart = false,
         atEnd = false
     var selRange, testRange
+    // Pasted HTML has line breaks between its tags that do not show, so spaces
+    // and line breaks do not count as text here.
     if (window.getSelection) {
         var sel = window.getSelection()
         if (sel.rangeCount) {
@@ -620,11 +622,11 @@ function getSelectionTextInfo(el) {
 
             testRange.selectNodeContents(el)
             testRange.setEnd(selRange.startContainer, selRange.startOffset)
-            atStart = testRange.toString() == ''
+            atStart = !/[^ \t\r\n]/.test(testRange.toString())
 
             testRange.selectNodeContents(el)
             testRange.setStart(selRange.endContainer, selRange.endOffset)
-            atEnd = testRange.toString() == ''
+            atEnd = !/[^ \t\r\n]/.test(testRange.toString())
         }
     } else if (document.selection && document.selection.type != 'Control') {
         selRange = document.selection.createRange()
@@ -640,6 +642,23 @@ function getSelectionTextInfo(el) {
     }
 
     return { atStart: atStart, atEnd: atEnd }
+}
+
+// Whether the cell has a line above or below the caret's own. The text around
+// the caret cannot tell when that line is empty or an image, so this moves the
+// caret as the arrow key would and then puts the selection back.
+function hasLineBeyondCaret(direction) {
+    const selection = window.getSelection()
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
+    if (direction === 'forward') selection.collapseToEnd()
+    else selection.collapseToStart()
+    // On the last line the key only goes to the line's end, so start from there.
+    selection.modify('move', direction, 'lineboundary')
+    const { focusNode: edgeNode, focusOffset: edgeOffset } = selection
+    selection.modify('move', direction, 'line')
+    const moved = selection.focusNode !== edgeNode || selection.focusOffset !== edgeOffset
+    selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+    return moved
 }
 
 // A computed column's value comes from its expression, so rows hold no key for it.
@@ -757,8 +776,10 @@ function handleKeysInTD(e, itemIndex, itemColumn) {
     // move to upper cell
     if (e.key === 'ArrowUp') {
         if (
-            getSelectionTextInfo(e.target.closest('td')).atStart === false &&
-            e.ctrlKey === false
+            e.ctrlKey === false &&
+            (e.shiftKey || // selects text, so it stays in the cell
+                getSelectionTextInfo(e.target.closest('td')).atStart === false ||
+                hasLineBeyondCaret('backward'))
         ) {
             return
         }
@@ -777,8 +798,10 @@ function handleKeysInTD(e, itemIndex, itemColumn) {
     // move to bottom cell
     if (e.key === 'ArrowDown') {
         if (
-            getSelectionTextInfo(e.target.closest('td')).atEnd === false &&
-            e.ctrlKey === false
+            e.ctrlKey === false &&
+            (e.shiftKey || // selects text, so it stays in the cell
+                getSelectionTextInfo(e.target.closest('td')).atEnd === false ||
+                hasLineBeyondCaret('forward'))
         ) {
             return
         }
