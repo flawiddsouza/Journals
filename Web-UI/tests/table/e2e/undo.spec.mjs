@@ -462,24 +462,124 @@ test('undo returns to the edited row on a different pagination page', async ({
     })
 })
 
-test('editing a filtered row keeps undo reachable and preserves the filter', async ({
+for (const leave of ['mouse', 'keyboard']) {
+    test(`a word typed in the filtered column stays whole, and its row goes once left by ${leave}`, async ({
+        page,
+    }) => {
+        const cells = await openTable(page, {
+            items: ['hidden', 'alpha', 'alphabet', 'alpha', 'alpha'].map((value) => ({ value })),
+        })
+        await page.locator('.filter-btn').click()
+        await page.getByRole('checkbox', { name: 'alpha', exact: true }).check()
+        await page.locator('.col-label').click()
+        await expect(cells).toHaveText(['alpha', 'alpha', 'alpha'])
+        await cells.nth(1).press('End')
+        await page.keyboard.type(' beta')
+        await expect(cells).toHaveText(['alpha', 'alpha beta', 'alpha'])
+        await expect(cells.nth(1)).toBeFocused()
+        await page.keyboard.press('Control+z')
+        await page.keyboard.press('Control+y')
+        await expect(cells.nth(1)).toBeFocused()
+        await expect(cells.nth(1)).toHaveText('alpha beta')
+
+        if (leave === 'mouse') {
+            // Nothing moves under the pointer while the button is down.
+            const { x, y } = await cells.nth(2).boundingBox()
+            await page.mouse.move(x + 4, y + 8)
+            await page.mouse.down()
+            await expect(cells.nth(2)).toBeFocused()
+            await page.waitForTimeout(50)
+            await expect(cells).toHaveCount(3)
+            await page.mouse.up()
+        } else {
+            await page.keyboard.press('ArrowDown')
+        }
+        await expect(cells).toHaveText(['alpha', 'alpha'])
+        await expect(cells.nth(1)).toBeFocused()
+        await savedValues(page, ['hidden', 'alpha', 'alphabet', 'alpha beta', 'alpha'])
+        await page.keyboard.press('Control+z')
+        await expect(cells).toHaveText(['alpha', 'alpha', 'alpha'])
+        await expect(cells.nth(1)).toBeFocused()
+        await expect(page.locator('.filter-btn--active')).toHaveCount(1)
+    })
+}
+
+test('a suggestion picked with the keys goes into a row that no longer matches the filter', async ({
     page,
 }) => {
     const cells = await openTable(page, {
-        items: [{ value: 'hidden' }, { value: 'alpha' }, { value: 'alphabet' }],
+        items: ['hidden', 'alpha', 'beta'].map((value) => ({ value })),
     })
     await page.locator('.filter-btn').click()
     await page.getByRole('checkbox', { name: 'alpha', exact: true }).check()
     await page.locator('.col-label').click()
-    await expect(cells).toHaveText(['alpha'])
-    await cells.first().press('End')
-    await page.keyboard.press('Backspace')
-    // The edited row no longer matches the filter. Undo must still work.
-    await expect(page.locator('.editable-table')).toBeFocused()
-    await page.keyboard.press('Control+z')
-    await expect(cells).toHaveText(['alpha'])
-    await expect(page.locator('.filter-btn--active')).toHaveCount(1)
-    await savedValues(page, ['hidden', 'alpha', 'alphabet'])
+    await cells.first().press('Control+a')
+    await page.keyboard.type('be')
+    await page.keyboard.press('ArrowDown')
+    await expect(page.locator('.suggestions li').first()).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(cells).toHaveText(['beta'])
+    await expect(cells.first()).toBeFocused()
+    await savedValues(page, ['hidden', 'beta', 'beta'])
+})
+
+test('"Clear Filters" stays in reach, on its own line where the table would cover it', async ({
+    page,
+}) => {
+    const columns = ['value', 'second', 'third'].map((name) => ({
+        name,
+        label: name,
+        filterable: name === 'value' ? 'Yes' : '',
+    }))
+    const items = ['alpha', 'beta'].map((value) => ({ value }))
+    const cells = await openTable(page, { columns, items, widths: { value: '200px', second: '200px', third: '200px' } })
+    const link = page.locator('.filter-clear')
+    const topOf = (locator) => locator.evaluate((node) => Math.round(node.getBoundingClientRect().top))
+    const top = await topOf(page.locator('.editable-table'))
+    await page.locator('.filter-btn').click()
+    await page.getByRole('checkbox', { name: 'alpha', exact: true }).check()
+    await expect(cells).toHaveCount(3)
+    await page.locator('.col-label').first().click()
+    // Beside the table while there is room.
+    expect(await topOf(link)).toBe(top)
+
+    await page.setViewportSize({ width: 780, height: 700 })
+    await expect.poll(() => topOf(page.locator('.editable-table'))).toBeGreaterThan(top)
+    expect(await topOf(link)).toBe(top)
+    await link.click()
+    await expect(cells).toHaveCount(6)
+    await expect(link).toHaveCount(0)
+    expect(await topOf(page.locator('.editable-table'))).toBe(top)
+})
+
+test('the question before a row is deleted names it by its first text', async ({
+    page,
+}) => {
+    const picture = '<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">'
+    const cells = await openTable(page, {
+        columns: ['value', 'more'].map((name) => ({ name, label: name, type: '' })),
+        items: [
+            { value: '<b>Desk</b>&nbsp;2', more: 'oak' },
+            { value: picture, more: 'Lamp' },
+            { value: 'Compost from the yard behind the old mill', more: '' },
+            { value: picture, more: '' },
+        ],
+    })
+    const question = page.getByRole('alertdialog')
+    const ask = (row) => page.getByRole('button', { name: 'Delete row' }).nth(row).click()
+    for (const [row, words] of [
+        [0, 'Delete the row "Desk 2"?'],
+        [2, 'Delete the row "Compost from the yard behind the old mil…"?'],
+        [3, 'Are you sure you want to delete this row?'],
+        [1, 'Delete the row "Lamp"?'],
+    ]) {
+        await ask(row)
+        await expect(question.locator('.app-dialog-message')).toHaveText(words)
+        if (row !== 1) await question.getByRole('button', { name: 'Cancel' }).click()
+    }
+    await question.getByRole('button', { name: 'Delete' }).click()
+    await expect(cells).toHaveCount(6)
+    await expect(page.locator('tbody')).not.toContainText('Lamp')
 })
 
 test('column renames clear old row history and new edits undo under the new name', async ({

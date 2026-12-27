@@ -189,7 +189,7 @@ test.describe('a table on a phone', () => {
     const question = page.getByRole('alertdialog')
     await cell(page, 0, 0).tap()
     await rowMenu(page, 'Delete row')
-    await expect(question).toContainText('Delete this row?')
+    await expect(question).toContainText('Delete the row "Apple"?')
     await question.getByRole('button', { name: 'Cancel' }).tap()
     await expect(cell(page, 0, 0)).toBeFocused()
     await expect(rows(page)).toHaveCount(2)
@@ -203,6 +203,21 @@ test.describe('a table on a phone', () => {
     await rowMenu(page, 'Delete row')
     await expect(rows(page)).toHaveCount(2)
     await expect(question).toHaveCount(0)
+  })
+
+  test('a change from another device waits for the answer about a row', async ({ page }) => {
+    const { made } = await start(page, SMALL)
+    const question = page.getByRole('alertdialog')
+    await cell(page, 0, 0).tap()
+    await page.keyboard.press('Control+Delete')
+    await expect(question).toContainText('Delete the row "Apple"?')
+    Object.assign(made, { content: JSON.stringify({ ...SMALL, items: [...SMALL.items, { Item: 'Milk' }] }), revision: 'two' })
+    await page.waitForTimeout(1200)
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await page.waitForTimeout(500)
+    await expect(rows(page)).toHaveCount(2)
+    await question.getByRole('button', { name: 'Cancel' }).tap()
+    await expect(rows(page)).toHaveCount(3)
   })
 
   test('Aa makes words bold and puts in a link, with typing going on behind it', async ({ page }) => {

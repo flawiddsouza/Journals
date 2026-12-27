@@ -322,14 +322,39 @@ $: if (items) {
 // Apply active filters to produce filteredItems
 // empty Set = all unchecked = no filter for that column (same as all checked)
 $: itemIndexes = new Map((items || []).map((item, index) => [item, index]))
-// The row written in on a phone stays, or it would go at the first letter that
-// no longer matches and take the rest of the word along.
 $: filteredItems = (items || []).filter((item) =>
-    item === writingCell?.row || Object.entries(activeFilters).every(([colName, allowedSet]) => {
+    item === rowKept || Object.entries(activeFilters).every(([colName, allowedSet]) => {
         if (allowedSet.size === 0) return true
         return allowedSet.has(cellText(item[colName]))
     })
 )
+
+// The row written in stays under a filter until the caret leaves it, or it would
+// go at the first letter that no longer matches and take the rest of the word along.
+let rowKept = null
+let isPointerDown = false
+
+const keepRow = (row) => {
+    if (Object.values(activeFilters).some(({ size }) => size > 0)) rowKept = row
+}
+
+function rowWithCaret() {
+    for (const [row, editors] of cellEditors) {
+        for (const { node } of editors.values()) if (node === document.activeElement) return row
+    }
+    return null
+}
+
+function letRowGo() {
+    if (rowKept) setTimeout(() => {
+        // Not under a click on its way, which would land beside what it was meant for.
+        if (isPointerDown || rowWithCaret() === rowKept) return
+        // These give the caret back.
+        if (document.activeElement?.closest('.suggestions') || document.querySelector('.app-dialog-container, .modal-container')) return
+        rowKept = null
+    })
+}
+
 // Only treat filter as active when rows are actually being hidden (full Set = show all = not active)
 $: hasActiveFilters = filteredItems.length < (items || []).length
 
@@ -593,6 +618,7 @@ function applyTableHistory(redo = false) {
     for (const editors of cellEditors.values()) {
         if ([...editors.values()].some((editor) => editor.composing)) return
     }
+    keepRow(rowWithCaret())
     const result = redo ? tableHistory.redo(items) : tableHistory.undo(items)
     if (result.status === 'conflict') {
         showAlert('Undo is no longer available because the table changed outside its edit history.')
@@ -734,6 +760,28 @@ function deleteRow(rowIndex) {
     restoreTableFocus(afterFocus)
 }
 
+// About two lines of the question on a phone.
+const LONGEST_NAME = 40
+
+/** The first text in the row, as the table shows it, or '' without any. */
+function nameOfRow(row) {
+    const { cells } = editableTable.tBodies[0].rows[visibleItems.indexOf(row)]
+    const name = columns.map((_, index) => cells[index].innerText.replace(/\s+/g, ' ').trim()).find(Boolean) ?? ''
+    const letters = [...name]
+    return letters.length > LONGEST_NAME ? `${letters.slice(0, LONGEST_NAME).join('').trimEnd()}…` : name
+}
+
+async function askToDeleteRow(row, questionWithoutName) {
+    const name = nameOfRow(row)
+    const question = name ? `Delete the row "${name}"?` : questionWithoutName
+    // Loading the page again would take away the row the question is about.
+    const release = holdOutsideChanges()
+    const isAgreed = await showConfirm(question, { confirmLabel: 'Delete', danger: true })
+    release()
+    const index = items.indexOf(row)
+    if (isAgreed && index >= 0) deleteRow(index)
+}
+
 function handleKeysInTD(e, itemIndex, itemColumn) {
     if (e.isComposing) return
     // [[ page link dropdown: must run first to prevent cell-navigation keys from firing
@@ -772,7 +820,7 @@ function handleKeysInTD(e, itemIndex, itemColumn) {
     // remove current row (disabled while filters active — row index would be wrong)
     if (e.ctrlKey && e.key.toLowerCase() === 'delete' && !hasActiveFilters) {
         e.preventDefault()
-        if (isPhone) askToDeleteRow(items[itemIndex])
+        if (isPhone) deleteRowOnPhone(items[itemIndex])
         else deleteRow(itemIndex)
     }
 
@@ -1314,20 +1362,9 @@ function handleInputInTD(e, itemIndex, columnName) {
         rowStyleCache.delete(row)
         colStyleCache.delete(row)
     }
+    keepRow(items[itemIndex])
     items = items // re-evaluate row/column styles for affected rows
     if (isPhone) widenFor(e.target)
-    if (document.activeElement === e.target) {
-        const request = historyFocusRequest
-        tick().then(() => {
-            // Editing a filter value may remove this cell from the view. Keep
-            // undo reachable without clearing the user's filter or stealing
-            // focus from a control they have since chosen.
-            if (!e.target.isConnected && document.activeElement === document.body
-                && request === historyFocusRequest && canEditTable()) {
-                editableTable?.focus({ preventScroll: true })
-            }
-        })
-    }
 }
 
 function getSuggestionPosition(element) {
@@ -1520,6 +1557,39 @@ function clearAllFilters() {
 
 function handleWindowClick() {
     if (filterDropdown.show) closeFilterDropdown()
+}
+
+// On a computer "Clear Filters" stands to the right of the table. A table that
+// reaches it would cover it with its header, so there it gets a line of its own
+// above, as wide as the table to stay in sight when that is moved sideways.
+let clearFiltersLineWidth = 0
+function placeClearFilters(line, isListOpen) {
+    let sizes = null
+    const place = () => {
+        // The table stays where it is under an open list of values.
+        if (isListOpen || !editableTable?.isConnected) return
+        const link = line.firstElementChild
+        const table = editableTable.getBoundingClientRect()
+        const besideTable = line.parentElement.getBoundingClientRect().right - parseFloat(getComputedStyle(link).right) - link.offsetWidth
+        clearFiltersLineWidth = table.right > besideTable ? table.width : 0
+    }
+    // Coming back from the stats, the table is there a moment later.
+    tick().then(() => {
+        if (!line.isConnected) return
+        sizes = new ResizeObserver(place)
+        sizes.observe(editableTable)
+        sizes.observe(editableTable.parentElement)
+    })
+    return {
+        update(isOpen) {
+            isListOpen = isOpen
+            place()
+        },
+        destroy() {
+            sizes?.disconnect()
+            clearFiltersLineWidth = 0
+        },
+    }
 }
 
 function sampleRowsForAI() {
@@ -1833,7 +1903,7 @@ function applyButtonRows(rowsFromScript) {
 // ── On a phone ───────────────────────────────────────────────────────────
 import { afterUpdate, onMount } from 'svelte'
 import { keepTopLine } from '../../helpers/keepTopLine.js'
-import { isReturning } from '../../helpers/outsideChanges.js'
+import { holdOutsideChanges, isReturning } from '../../helpers/outsideChanges.js'
 import { pageNote, phoneFrame } from '../../helpers/phoneFrame.js'
 import { columnWidths, wantedWidth } from '../../helpers/phoneTable.js'
 import { isInBareLine, keepSelection, writingTools } from '../../helpers/phoneWriting.js'
@@ -2110,7 +2180,7 @@ function toolsFor({ row, columnName, node, opened }) {
                 { label: 'Insert row above', run: afterWord(() => insertRow(index, true)) },
                 { label: 'Insert row below', run: afterWord(() => insertRow(index, false)) },
             ]),
-            { label: 'Delete row', danger: true, run: () => askToDeleteRow(row) },
+            { label: 'Delete row', danger: true, run: () => deleteRowOnPhone(row) },
         ],
         isLast: row === visibleItems.at(-1) && columnName === lastColumn?.name,
         next: () => writeInNext(node),
@@ -2134,10 +2204,9 @@ function tapBelowText({ target }) {
     if (isPhone && target.tagName === 'TD' && !isSelecting) writeAtEnd(target.querySelector(':scope > [contenteditable]'))
 }
 
-async function askToDeleteRow(row) {
-    if (!isEmptyRow(row) && !(await showConfirm('Delete this row?', { confirmLabel: 'Delete', danger: true }))) return
-    const index = items.indexOf(row)
-    if (index >= 0) deleteRow(index)
+function deleteRowOnPhone(row) {
+    if (!isEmptyRow(row)) return askToDeleteRow(row, 'Delete this row?')
+    deleteRow(items.indexOf(row))
 }
 
 const addRowAtEnd = afterWord(() => {
@@ -2218,7 +2287,13 @@ async function deleteTableButton(button) {
 }
 </script>
 
-<svelte:window on:click={handleWindowClick} />
+<svelte:window
+    on:click={handleWindowClick}
+    on:pointerdown|capture={() => (isPointerDown = true)}
+    on:pointerup|capture={() => { isPointerDown = false; letRowGo() }}
+    on:pointercancel|capture={() => { isPointerDown = false; letRowGo() }}
+    on:focusout={letRowGo}
+/>
 
 <div class="pos-r" class:table-configuration={configuration}>
     {#if !loaded}
@@ -2227,8 +2302,15 @@ async function deleteTableButton(button) {
     {#if !configuration}
         {#if !statsView}
         {#if hasActiveFilters && loaded && !isPhone}
-            <div class="filter-clear" on:click={clearAllFilters}>
-                ✕ Clear Filters
+            <div
+                class="filter-clear-line"
+                class:above-table={clearFiltersLineWidth}
+                style:width={clearFiltersLineWidth ? `${clearFiltersLineWidth}px` : null}
+                use:placeClearFilters={filterDropdown.show}
+            >
+                <div class="filter-clear" on:click={clearAllFilters}>
+                    ✕ Clear Filters
+                </div>
             </div>
         {/if}
         <div class="table-view" class:phone-table={isPhone}>
@@ -2364,19 +2446,11 @@ async function deleteTableButton(button) {
                                 >
                                 <button
                                     aria-label="Delete row"
-                                    on:click={async () => {
-                                        if (
-                                            !(await showConfirm(
-                                                'Are you sure you want to delete this row?',
-                                                { confirmLabel: 'Delete', danger: true },
-                                            ))
-                                        ) {
-                                            return
-                                        }
-                                        deleteRow(
-                                            rowIdx,
-                                        )
-                                    }}>x</button
+                                    on:click={() =>
+                                        askToDeleteRow(
+                                            item,
+                                            'Are you sure you want to delete this row?',
+                                        )}>x</button
                                 >
                             </td>
                         {/if}
@@ -3443,7 +3517,7 @@ table td > div[contenteditable] {
         width: calc(100vw - 3rem);
     }
 
-    .pos-r > .filter-clear {
+    .filter-clear-line > .filter-clear {
         position: static;
         padding: 0.5em 0;
     }
@@ -3591,5 +3665,16 @@ td.table-actions button {
     cursor: pointer;
     color: #c00;
     font-size: 0.85em;
+}
+
+.filter-clear-line.above-table {
+    min-width: 100%;
+    padding-bottom: 0.25em;
+}
+
+.filter-clear-line.above-table > .filter-clear {
+    position: sticky;
+    width: max-content;
+    margin-left: auto;
 }
 </style>
