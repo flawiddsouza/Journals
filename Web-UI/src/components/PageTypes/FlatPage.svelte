@@ -2,7 +2,7 @@
 import { showConfirm, showPrompt } from '../../helpers/dialogs.js'
 import { tellSaveFailed } from '../../helpers/pageRevisions.js'
 import { phoneFrame } from '../../helpers/phoneFrame.js'
-import { keepSelection, opensWithCaret, pickPage, stampTools, writingTools } from '../../helpers/phoneWriting.js'
+import { isInBareLine, keepSelection, opensWithCaret, pickPage, stampTools, writingTools } from '../../helpers/phoneWriting.js'
 export let pageId = null
 export let viewOnly = false
 export let pageContentOverride = undefined
@@ -81,25 +81,10 @@ function insertFile() {
 
 const indent = () => document.execCommand('insertHTML', false, '&nbsp;&nbsp;&nbsp;&nbsp;')
 
-const isInline = (node) => node.nodeType !== 1 || getComputedStyle(node).display.startsWith('inline')
-
-// Whether the selection is in words outside any block, as the first line of a
-// new page is, with a block below them.
-function isInBareLine() {
-    const nodes = [...pageContainer.childNodes]
-    const indexOf = (node, offset) =>
-        node === pageContainer ? offset - 1 : nodes.findIndex((each) => each.contains(node))
-    const range = window.getSelection().getRangeAt(0)
-    const first = indexOf(range.startContainer, range.startOffset)
-    const last = indexOf(range.endContainer, range.endOffset)
-    return first >= 0 && nodes.findIndex((node, index) => index >= first && !isInline(node)) > last
-}
-
 // The bar on a phone. Everything goes through execCommand, so that its Undo
 // takes back each step.
 function addLink(command, value) {
-    // Behind a link at the end of such a line, Chrome types into the line below.
-    if (isInBareLine()) document.execCommand('formatBlock', false, 'div')
+    if (isInBareLine(pageContainer)) document.execCommand('formatBlock', false, 'div')
     const linksBefore = new Set(pageContainer.querySelectorAll('a'))
     document.execCommand(command, false, value)
     const links = [...pageContainer.querySelectorAll('a')].filter((link) => !linksBefore.has(link))

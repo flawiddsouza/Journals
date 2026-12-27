@@ -110,6 +110,17 @@ export function createTableHistory() {
             group = null
         },
         clear,
+        get canUndo() {
+            return undoStack.length > 0
+        },
+        get canRedo() {
+            return redoStack.length > 0
+        },
+        /** Whether adding `row` is the last thing that was done. */
+        hasJustAdded(row) {
+            const last = undoStack.at(-1)
+            return last?.type === 'rows' && last.before.length === 0 && last.after.length === 1 && last.after[0] === row
+        },
     }
 }
 

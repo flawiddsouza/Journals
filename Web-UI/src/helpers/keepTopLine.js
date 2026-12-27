@@ -48,6 +48,11 @@ function scrollerOf(page) {
 // Where the text comes into sight: below the header row that a table keeps there.
 const edgeOf = (scroller, text) => Math.max(topOf(scroller), text.querySelector('.editable-table > thead th')?.getBoundingClientRect().bottom ?? 0)
 
+let keep = null
+
+/** Brings the line at the top back there after the open page was laid out anew. */
+export const keepTopLine = () => keep?.()
+
 /** Follows which line of the written page on screen is at the top. `keep` is
  *  called once the other layout is in place and brings that line back there. */
 export function followTopLine() {
@@ -75,18 +80,20 @@ export function followTopLine() {
     }
 
     document.addEventListener('scroll', onScroll, true)
+    keep = () => {
+        clearTimeout(timer)
+        timer = null
+        const scroller = line?.page.isConnected && scrollerOf(line.page)
+        if (!scroller) return
+        if (!line.node.isConnected) line.node = line.path.reduce((node, index) => node?.childNodes[index], textOf(line.page))
+        if (!line.node) return
+        scroller.scrollTop += topAt(line) - edgeOf(scroller, textOf(line.page)) - line.below
+        line.keptAt = scroller.scrollTop
+    }
     return {
-        keep() {
-            clearTimeout(timer)
-            timer = null
-            const scroller = line?.page.isConnected && scrollerOf(line.page)
-            if (!scroller) return
-            if (!line.node.isConnected) line.node = line.path.reduce((node, index) => node?.childNodes[index], textOf(line.page))
-            if (!line.node) return
-            scroller.scrollTop += topAt(line) - edgeOf(scroller, textOf(line.page)) - line.below
-            line.keptAt = scroller.scrollTop
-        },
+        keep,
         stop() {
+            keep = null
             clearTimeout(timer)
             document.removeEventListener('scroll', onScroll, true)
         },

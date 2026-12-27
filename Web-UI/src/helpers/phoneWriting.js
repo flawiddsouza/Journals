@@ -8,7 +8,7 @@ import { phoneFrame } from './phoneFrame.js'
 
 /** `{ isTitle, tools, more }` while a page is written in, else null. A tool is
  *  `{ label, run }` with an `icon` or the `word` it shows. `more` are the tools
- *  behind the plus button. */
+ *  behind the plus button. A table's cell has `{ cell }` instead, for CellBar. */
 export const writing = writable(null)
 
 const FIELD = '[contenteditable]:not([contenteditable="false"]), textarea, input:not([type="checkbox"])'
@@ -29,7 +29,10 @@ let tickTimer = null
 export function writingTools(element, offer) {
     editors.set(element, offer)
     return {
-        update: (changed) => editors.set(element, changed),
+        update(changed) {
+            editors.set(element, changed)
+            if (element.contains(document.activeElement)) follow(true)
+        },
         destroy() {
             editors.delete(element)
             follow()
@@ -41,14 +44,14 @@ function offerFor(element) {
     if (!element?.matches?.(FIELD)) element = element?.closest?.('[contenteditable]:not([contenteditable="false"])')
     if (!element) return null
     if (element.matches('h1.journal-page-title')) return { isTitle: true, tools: [], more: [] }
-    for (const [text, offer] of editors) if (text.contains(element)) return { more: [], ...offer }
+    for (const [text, offer] of editors) if (text.contains(element)) return offer && { more: [], ...offer }
     return element.closest(PLAIN) ? { tools: [], more: [] } : null
 }
 
-function follow() {
+function follow(offerChanged = false) {
     const active = document.activeElement
     const offer = get(phoneFrame) ? offerFor(active) : null
-    if (offer && active === field) return
+    if (offer && active === field && !offerChanged) return
     field = offer ? active : null
     writing.set(offer)
     if (offer) backDone ??= onPhoneBack(stopWriting, { escape: false, onPage: true })
@@ -71,7 +74,7 @@ export function followWriting() {
         else follow()
     }
     // The focus may only be on its way from the title to the text.
-    const onFocusout = () => setTimeout(follow)
+    const onFocusout = () => setTimeout(() => follow())
     // A box is ticked without the keyboard coming up, and with it staying up.
     const onPointerdown = ({ target }) => {
         clearTimeout(tickTimer)
@@ -172,3 +175,17 @@ export const pickPage = () =>
             resolve(page)
         })
     })
+
+const isInline = (node) => node.nodeType !== 1 || getComputedStyle(node).display.startsWith('inline')
+
+/** Whether the selection is in words outside any block, as the first line typed
+ *  into an empty `editor` is, with a block below them. Behind a link at the end
+ *  of such a line, Chrome types into the line below. */
+export function isInBareLine(editor) {
+    const nodes = [...editor.childNodes]
+    const indexOf = (node, offset) => (node === editor ? offset - 1 : nodes.findIndex((each) => each.contains(node)))
+    const range = window.getSelection().getRangeAt(0)
+    const first = indexOf(range.startContainer, range.startOffset)
+    const last = indexOf(range.endContainer, range.endOffset)
+    return first >= 0 && nodes.findIndex((node, index) => index >= first && !isInline(node)) > last
+}

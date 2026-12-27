@@ -21,13 +21,16 @@ export function createTableCellEditor({
             const selection = captureCellSelection(node)
             if (selection) selectionBefore = selection
         }
+        // The browser may read a value back in other words, as "1 < 2" becomes
+        // "1 &lt; 2". Writing it again would only lose the caret.
+        let written = null
         const sync = () => {
-            if (
-                !composition &&
-                node.innerHTML !== String(row[columnName] ?? '')
-            ) {
-                node.innerHTML = row[columnName] ?? ''
-            }
+            const value = String(row[columnName] ?? '')
+            const shown = node.innerHTML
+            if (composition || shown === value) return
+            if (written?.value === value && written.shown === shown) return
+            node.innerHTML = value
+            written = { value, shown: node.innerHTML }
         }
         sync()
 
@@ -142,6 +145,7 @@ export function createTableCellEditor({
             get composing() {
                 return composition !== null
             },
+            finishComposition,
             replaceText(text) {
                 const beforeSelection =
                     captureCellSelection(node) ?? selectionBefore

@@ -1116,7 +1116,7 @@ html.phone-frame:not(#_) :is(.modal-container dialog, .app-dialog) {
     box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
 }
 
-.phone-bar .insert-more.menu button {
+.phone-bar .menu.menu button {
     display: block;
     width: 100%;
     height: auto;
@@ -1129,7 +1129,7 @@ html.phone-frame:not(#_) :is(.modal-container dialog, .app-dialog) {
     text-align: left;
 }
 
-.phone-bar .insert-more.menu button:last-child {
+.phone-bar .menu.menu button:last-child {
     border-bottom: 0;
 }
 
@@ -1320,4 +1320,395 @@ html.phone-frame:not(#_) .task-list-items .task-list-items {
 
 html.phone-frame:not(#_) .task-list-items .task-list-items::before {
     display: none;
+}
+
+/* ── TABLES ── */
+/* From edge to edge, title and all in one scroll. The table slides as a whole
+   and rests with a whole column at the left edge. */
+html.phone-frame:not(#_) main.PageType-Table:has(.phone-table) {
+    grid-template-columns: minmax(100%, max-content);
+    padding: 0;
+    scroll-snap-type: x mandatory;
+}
+
+html.phone-frame:not(#_) main.PageType-Table.between-columns {
+    scroll-snap-type: none;
+}
+
+html.phone-frame:not(#_) main.PageType-Table:has(.phone-table) > .page-title-wrapper {
+    position: sticky;
+    left: 0;
+    box-sizing: border-box;
+    width: var(--screen);
+    padding: 16px 16px 14px;
+}
+
+html.phone-frame:not(#_) main.PageType-Table:has(.phone-table) > .journal-page-entries {
+    margin: 0;
+    overflow: visible;
+}
+
+html.phone-frame:not(#_) .phone-table {
+    position: relative;
+    padding-bottom: 28px;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table {
+    min-width: 100%;
+    margin: 0;
+    border-collapse: separate;
+    border-spacing: 0;
+    border-top: 1px solid var(--line-strong);
+    line-height: 1.42;
+}
+
+/* It takes the focus after a row's button. */
+html.phone-frame:not(#_) .phone-table .editable-table:focus {
+    outline: none;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table.fitted {
+    table-layout: fixed;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table :is(th, td) {
+    box-sizing: border-box;
+    min-width: 0;
+    border: 0 solid var(--line);
+    border-width: 0 1px 1px 0;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table :is(th, td:not(.table-actions)):last-child {
+    border-right-width: 0;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table td:not(.table-actions) > div {
+    box-sizing: border-box;
+    min-height: 36px;
+    padding: 8px;
+    overflow-wrap: anywhere;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table td > div[contenteditable]:focus {
+    box-shadow: inset 0 0 0 2px var(--color-pa-btn);
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table td img {
+    max-width: 100%;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table th {
+    padding: 8px 6px;
+    overflow-wrap: break-word;
+    line-height: 1.25;
+}
+
+/* A page's own colour wins. */
+:where(html.phone-frame .phone-table .editable-table > tr > th) {
+    background: var(--bg-center);
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table > thead th {
+    z-index: 3;
+    border-bottom: 1px solid var(--line-strong) !important;
+    box-shadow: none;
+}
+
+/* The header would do, but once it sticks the browser passes it over. */
+html.phone-frame:not(#_) .phone-table > .column-start {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    scroll-snap-align: start;
+    pointer-events: none;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table > tr > th {
+    position: sticky;
+    /* At 0 a hair of the row behind it shows below. */
+    bottom: -1px;
+    z-index: 2;
+    padding: 8px 2px;
+    border-top: 1px solid var(--line-strong);
+}
+
+/* They scroll along while the keyboard takes half the screen. */
+html.phone-frame:not(#_) .phone-table .editable-table:focus-within > tr > th {
+    position: static;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table th.upright {
+    vertical-align: bottom;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table th.upright > .col-label {
+    margin: 0;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    white-space: nowrap;
+}
+
+/* The whole name opens the filter. */
+html.phone-frame:not(#_) .phone-table .filter-btn {
+    font-size: 0.8em;
+}
+
+html.phone-frame:not(#_) .phone-table .filter-btn::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+}
+
+/* While its columns are measured, see phoneTable.js. */
+html.phone-frame:not(#_) .phone-table .editable-table.measuring {
+    table-layout: auto;
+    min-width: 0;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table.measuring > thead {
+    display: none;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table.measuring col {
+    width: auto !important;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table.measuring :is(td, th) {
+    min-width: 0 !important;
+    max-width: none !important;
+    word-break: normal !important;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table.measuring td > div {
+    overflow-wrap: normal;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table.measuring img {
+    max-width: 200px !important;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table.measuring.on-one-line {
+    width: max-content !important;
+}
+
+html.phone-frame:not(#_) .phone-table .editable-table.measuring.word-by-word {
+    width: min-content !important;
+}
+
+/* What stands below the table stays in place while the table slides. */
+html.phone-frame:not(#_) .phone-table > :is(.add-row, .pager, .table-buttons, .table-note) {
+    position: sticky;
+    left: 0;
+    box-sizing: border-box;
+    width: var(--screen);
+    margin: 0;
+    padding: 6px 16px;
+}
+
+html.phone-frame:not(#_) .phone-table > .add-row {
+    display: block;
+    width: auto;
+    min-height: 46px;
+    margin-top: 8px;
+    border: 0;
+    background: none;
+    color: var(--color-tb-link);
+    font: inherit;
+    font-size: 15px;
+}
+
+html.phone-frame:not(#_) .phone-table > .pager {
+    bottom: auto;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    white-space: nowrap;
+    margin-top: 8px;
+    font-size: 15px;
+    background: none;
+}
+
+html.phone-frame:not(#_) .phone-table > .pager > button {
+    display: grid;
+    place-items: center;
+    width: 50px;
+    min-height: 46px;
+    padding: 0;
+    border: 0;
+    color: var(--color-tb-link);
+}
+
+html.phone-frame:not(#_) .phone-table > .pager > button:disabled {
+    opacity: 0.35;
+}
+
+html.phone-frame:not(#_) .phone-table > .pager .input {
+    box-sizing: border-box;
+    width: 58px;
+    height: 40px;
+    margin: 0 4px;
+    font-size: 16px;
+    text-align: center;
+    appearance: textfield;
+}
+
+html.phone-frame:not(#_) .phone-table > .table-buttons {
+    gap: 8px 12px;
+}
+
+html.phone-frame:not(#_) .phone-table > .table-buttons > button {
+    min-height: 46px;
+    padding: 0 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: none;
+    color: var(--color-tb-link);
+    font: inherit;
+    font-size: 15px;
+}
+
+html.phone-frame:not(#_) .phone-table > .table-buttons > .table-buttons-status {
+    font-size: 14px;
+}
+
+html.phone-frame:not(#_) .phone-table > .table-note {
+    padding: 14px 16px;
+    overflow-wrap: anywhere;
+}
+
+.table-goes-on {
+    position: fixed;
+    right: 0;
+    z-index: 4;
+    width: 28px;
+    background: linear-gradient(to left, rgba(0, 0, 0, 0.2), transparent);
+    pointer-events: none;
+}
+
+.phone-layer .filter-sheet {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.phone-layer .checks {
+    overflow-y: auto;
+    padding-bottom: 10px;
+}
+
+.phone-layer .checks label {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 46px;
+    padding: 0 16px;
+    font-size: 16px;
+    overflow-wrap: anywhere;
+}
+
+.phone-layer .checks input {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    margin: 0;
+    accent-color: var(--color-pa-btn);
+}
+
+/* The filter in effect, above the bar. */
+.phone-note {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 48px;
+    padding: 0 6px 0 16px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-topbar);
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.phone-note span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.phone-note button {
+    flex: none;
+    min-height: 46px;
+    padding: 0 10px;
+    border: 0;
+    background: none;
+    color: var(--color-tb-link);
+    font: inherit;
+    font-size: 15px;
+}
+
+/* The bar of a table's cell, with its suggestions above it. */
+.phone-writing {
+    background: var(--bg-topbar);
+}
+
+.phone-writing .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    max-height: 110px;
+    padding: 8px 10px;
+    overflow-y: auto;
+    border-top: 1px solid var(--line);
+}
+
+.phone-writing .chips button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    max-width: 100%;
+    padding: 0 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: 20px;
+    background: var(--bg-center);
+    color: var(--color-section);
+    font: inherit;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+}
+
+.phone-writing .chips .more {
+    color: var(--color-tb-link);
+}
+
+.phone-writing .format.format {
+    font-size: 17px;
+}
+
+.phone-writing .format.on {
+    background: color-mix(in srgb, var(--color-tb-link) 18%, transparent);
+}
+
+.phone-writing .phone-bar .next {
+    margin-left: auto;
+}
+
+.phone-writing .phone-bar > .done {
+    margin-left: 0;
+}
+
+.phone-writing .phone-bar button:disabled {
+    opacity: 0.35;
+}
+
+.phone-bar .row-menu.menu {
+    position: absolute;
+    left: 8px;
+    bottom: calc(100% + 6px);
+    width: 190px;
+    border-radius: 10px;
+    background: var(--bg-section-active);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+}
+
+.phone-bar .row-menu.menu .danger {
+    color: var(--color-danger);
 }

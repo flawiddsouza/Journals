@@ -1,5 +1,5 @@
 <script>
-import { showAlert, showConfirm } from '../../helpers/dialogs.js'
+import { showAlert, showConfirm, showPrompt } from '../../helpers/dialogs.js'
 export let pageId = null
 export let viewOnly = false
 export let pageContentOverride = undefined
@@ -219,7 +219,10 @@ function fetchPage(pageIdRequested) {
             if (requestId !== fetchRequestId) return
             loaded = true
             tick().then(() => {
-                if (requestId === fetchRequestId) focusLastEditableCell()
+                if (requestId !== fetchRequestId) return
+                fitTable()
+                // The widths are drawn by then.
+                tick().then(() => requestId === fetchRequestId && focusLastEditableCell())
             })
         }, 0)
 
@@ -319,8 +322,10 @@ $: if (items) {
 // Apply active filters to produce filteredItems
 // empty Set = all unchecked = no filter for that column (same as all checked)
 $: itemIndexes = new Map((items || []).map((item, index) => [item, index]))
+// The row written in on a phone stays, or it would go at the first letter that
+// no longer matches and take the rest of the word along.
 $: filteredItems = (items || []).filter((item) =>
-    Object.entries(activeFilters).every(([colName, allowedSet]) => {
+    item === writingCell?.row || Object.entries(activeFilters).every(([colName, allowedSet]) => {
         if (allowedSet.size === 0) return true
         return allowedSet.has(cellText(item[colName]))
     })
@@ -432,19 +437,25 @@ function focusLastEditableCell() {
     if (!editableTable) return
     // Touch users should arrive at the latest rows without opening the keyboard
     // or jumping sideways to the last editable column.
-    if (window.matchMedia('(pointer: coarse)').matches) {
+    if (isPhone || window.matchMedia('(pointer: coarse)').matches) {
         if (viewOnly || pageContentOverride !== undefined) return
         const row = editableTable.querySelector('tbody > tr:last-child')
         const container = getScrollContainer(editableTable)
         if (row && container) {
             const rowBounds = row.getBoundingClientRect()
+            const lastBounds = (addRowButton ?? row).getBoundingClientRect()
             const containerBounds = container.getBoundingClientRect()
             const headerHeight = editableTable.tHead?.getBoundingClientRect().height ?? 0
             // Show the beginning of a row that is taller than the viewport.
             container.scrollTop += Math.max(0, Math.min(
                 rowBounds.top - containerBounds.top - headerHeight,
-                rowBounds.bottom - containerBounds.top - container.clientHeight,
+                lastBounds.bottom - containerBounds.top - container.clientHeight,
             ))
+            // With nothing but the title gone, it stays.
+            const title = isPhone && container.querySelector('.page-title-wrapper')
+            if (title && container.scrollTop < title.offsetHeight + 24) container.scrollTop = 0
+            // Not on its way back to where it was left.
+            isAtEnd = isPhone && !isReturning(editableTable.closest('.journal-page-entries'))
         }
         return
     }
@@ -671,12 +682,15 @@ function emptyRow() {
 
 function insertRow(rowIndex, insertAbove) {
     if (!canEditTable(items[rowIndex]) || !items[rowIndex] || hasActiveFilters) return
-    const row = emptyRow()
-    const index = rowIndex + (insertAbove ? 0 : 1)
     const beforeFocus = captureTableFocus(items[rowIndex])
-    const afterFocus = insertAbove ? beforeFocus : {
-        row, columnName: columns.find((column) => column.type !== 'Computed')?.name,
-    }
+    // On a phone the new row is the next one to be written in, above or below.
+    addRowAt(rowIndex + (insertAbove ? 0 : 1), beforeFocus, insertAbove && !isPhone ? beforeFocus : null)
+}
+
+/** The new row gets the caret without an `afterFocus`. */
+function addRowAt(index, beforeFocus, afterFocus = null) {
+    const row = emptyRow()
+    afterFocus ??= { row, columnName: columns.find((column) => column.type !== 'Computed')?.name }
     tableHistory.recordRows({
         index, before: [], after: [row],
         previousRow: items[index - 1], nextRow: items[index],
@@ -758,7 +772,8 @@ function handleKeysInTD(e, itemIndex, itemColumn) {
     // remove current row (disabled while filters active — row index would be wrong)
     if (e.ctrlKey && e.key.toLowerCase() === 'delete' && !hasActiveFilters) {
         e.preventDefault()
-        deleteRow(itemIndex)
+        if (isPhone) askToDeleteRow(items[itemIndex])
+        else deleteRow(itemIndex)
     }
 
     // handle autocomplete navigation
@@ -1250,34 +1265,37 @@ function scoreSuggestion(query, suggestion) {
     return index + 2 // fallback on substring position to keep results stable
 }
 
+function matchingSuggestions(column, html) {
+    // Read the typed cell as the suggestions are read, so what was typed
+    // matches them however the editor stored it.
+    const query = suggestionText(column, html)
+    const lowerQuery = query.toLowerCase()
+    return getColumnSuggestions(column)
+        .filter((suggestion) => {
+            const lowerSuggestion = suggestion.toLowerCase()
+            return (
+                lowerSuggestion.includes(lowerQuery) &&
+                lowerSuggestion !== lowerQuery
+            )
+        })
+        .map((suggestion) => ({
+            suggestion,
+            score: scoreSuggestion(query, suggestion),
+        }))
+        .sort((a, b) => {
+            if (a.score !== b.score) {
+                return a.score - b.score
+            }
+            return a.suggestion.localeCompare(b.suggestion)
+        })
+        .map((entry) => entry.suggestion)
+}
+
 function handleInputInTD(e, itemIndex, columnName) {
     // itemIndex is global index
     const column = columns.find((col) => col.name === columnName)
     if (column && column.autocomplete === 'Yes') {
-        // Read the typed cell as the suggestions are read, so what was typed
-        // matches them however the editor stored it.
-        const query = suggestionText(column, e.target.innerHTML)
-        const lowerQuery = query.toLowerCase()
-        const allSuggestions = getColumnSuggestions(column)
-        const filteredSuggestions = allSuggestions
-            .filter((suggestion) => {
-                const lowerSuggestion = suggestion.toLowerCase()
-                return (
-                    lowerSuggestion.includes(lowerQuery) &&
-                    lowerSuggestion !== lowerQuery
-                )
-            })
-            .map((suggestion) => ({
-                suggestion,
-                score: scoreSuggestion(query, suggestion),
-            }))
-            .sort((a, b) => {
-                if (a.score !== b.score) {
-                    return a.score - b.score
-                }
-                return a.suggestion.localeCompare(b.suggestion)
-            })
-            .map((entry) => entry.suggestion)
+        const filteredSuggestions = isPhone ? [] : matchingSuggestions(column, e.target.innerHTML)
 
         if (filteredSuggestions.length > 0) {
             autocompleteData.show = true
@@ -1297,6 +1315,7 @@ function handleInputInTD(e, itemIndex, columnName) {
         colStyleCache.delete(row)
     }
     items = items // re-evaluate row/column styles for affected rows
+    if (isPhone) widenFor(e.target)
     if (document.activeElement === e.target) {
         const request = historyFocusRequest
         tick().then(() => {
@@ -1707,6 +1726,7 @@ function applyPull(event) {
     overflowCount = 0
     currentPage = lastPage
     refreshTableStructure()
+    fitSoon()
 }
 
 // The button whose script is running, and what the last press did, shown
@@ -1807,7 +1827,372 @@ function applyButtonRows(rowsFromScript) {
     overflowCount = 0
     currentPage = Math.min(currentPage, pagesAfter)
     refreshTableStructure()
+    fitSoon()
 }
+
+// ── On a phone ───────────────────────────────────────────────────────────
+import { afterUpdate, onMount } from 'svelte'
+import { keepTopLine } from '../../helpers/keepTopLine.js'
+import { isReturning } from '../../helpers/outsideChanges.js'
+import { pageNote, phoneFrame } from '../../helpers/phoneFrame.js'
+import { columnWidths, wantedWidth } from '../../helpers/phoneTable.js'
+import { isInBareLine, keepSelection, writingTools } from '../../helpers/phoneWriting.js'
+import Icon from '../phone/Icon.svelte'
+import PhoneSheet from '../phone/PhoneSheet.svelte'
+
+$: isPhone = $phoneFrame && pageContentOverride === undefined
+// Without a cell to write in, a row's buttons stay beside it.
+$: hasEditableColumn = columns.some((column) => column.type !== 'Computed')
+$: rowButtonsWidth = hasEditableColumn || viewOnly || hasActiveFilters ? 0 : 132
+
+let addRowButton = null
+let scroller = null
+let screenWidth = 0
+// `{ widths, upright }` of the columns, null while the browser sizes them.
+let phoneColumns = null
+let fittedFor = ''
+// The screen's width they were measured for, 0 before the first time.
+let fittedWidth = 0
+const WIDE_LAYOUT = -1
+let shade = null
+
+const whatFits = () => JSON.stringify([columns, widths, style, currentPage, screenWidth, rowButtonsWidth, visibleItems.length > 0])
+// In the same update, so that a turned phone puts its top row back with the
+// widths in place.
+afterUpdate(() => {
+    if (!isPhone && loaded) fittedWidth = WIDE_LAYOUT
+    if (!(isPhone ? loaded && editableTable && whatFits() !== fittedFor : phoneColumns)) return
+    const isTurned = isPhone && fittedWidth && screenWidth !== fittedWidth
+    fitTable()
+    // The top row was put back for the widths before these.
+    if (isTurned) tick().then(keepTopLine)
+})
+$: followScroller(isPhone ? editableTable : null)
+
+function fitTable() {
+    if (!isPhone) {
+        phoneColumns = null
+        fittedFor = ''
+    }
+    if (!isPhone || !loaded || !editableTable?.tBodies[0]?.rows.length) return
+    screenWidth = scroller?.clientWidth ?? 0
+    if (!screenWidth) return
+    fittedFor = whatFits()
+    fittedWidth = screenWidth
+    const probe = document.createElement('div')
+    editableTable.parentElement.append(probe)
+    const setWidth = (value) => {
+        probe.style.width = ''
+        probe.style.width = value ?? ''
+        return probe.style.width && probe.style.width !== 'auto' ? probe.offsetWidth : 0
+    }
+    phoneColumns = columnWidths(editableTable, screenWidth - rowButtonsWidth, columns.map((column) => ({
+        set: setWidth(widths[column.name]),
+        wraps: column.wrap !== 'No',
+        filterable: column.filterable === 'Yes',
+        label: column.label || '',
+    })))
+    probe.remove()
+    tick().then(drawShade)
+}
+
+// Whether it still stands at its last rows, where it opened.
+let isAtEnd = false
+let fitTimer = null
+function fitSoon({ isSameRows = false } = {}) {
+    clearTimeout(fitTimer)
+    if (isPhone) fitTimer = setTimeout(async () => {
+        if (writingCell) return
+        // A font or a picture that came late changes the heights.
+        fitTable()
+        await tick()
+        if (isAtEnd) focusLastEditableCell()
+        else if (isSameRows) keepTopLine()
+    }, 60)
+}
+const fitSameRows = () => fitSoon({ isSameRows: true })
+onMount(() => {
+    document.fonts.addEventListener('loadingdone', fitSameRows)
+    return () => {
+        document.fonts.removeEventListener('loadingdone', fitSameRows)
+        clearTimeout(fitTimer)
+    }
+})
+
+// As on a computer, a column grows with what is typed until the text wraps, and
+// a computed one with the row's result and the total.
+async function widenFor(node) {
+    await tick()
+    if (!phoneColumns || !node.isConnected) return
+    const total = editableTable.querySelector(':scope > tr')
+    let hasGrown = false
+    columns.forEach((column, index) => {
+        const isWritten = node.parentElement.cellIndex === index
+        if (widths[column.name] || !(isWritten || column.type === 'Computed')) return
+        const cells = [node.parentElement.parentElement.cells[index].firstElementChild, !isWritten && total?.cells[index]]
+        const wanted = Math.max(...cells.filter(Boolean).map((cell) => wantedWidth(cell, screenWidth, column.wrap !== 'No')))
+        if (wanted <= phoneColumns.widths[index]) return
+        phoneColumns.widths[index] = wanted
+        phoneColumns.upright[index] = false
+        hasGrown = true
+    })
+    if (!hasGrown) return
+    phoneColumns = phoneColumns
+    await tick()
+    reveal(node)
+    drawShade()
+}
+
+let stopFollowing = null
+function followScroller(table) {
+    if (table && scroller && scroller.contains(table)) return
+    stopFollowing?.()
+    stopFollowing = null
+    scroller = table ? getScrollContainer(table) : null
+    if (!scroller) {
+        shade = null
+        return
+    }
+    const element = scroller
+    const noteWidth = () => {
+        screenWidth = element.clientWidth
+        element.style.setProperty('--screen', `${screenWidth}px`)
+    }
+    noteWidth()
+    let from = null
+    const start = ({ touches }) => {
+        from = touches?.[0]
+        isAtEnd = false
+    }
+    // Writing may leave the table between two columns, and it stays there until
+    // the next swipe.
+    const move = ({ touches: [touch] }) => {
+        if (!from) return
+        const [across, along] = [Math.abs(touch.clientX - from.clientX), Math.abs(touch.clientY - from.clientY)]
+        if (across > 8 && across > along) element.classList.remove('between-columns')
+    }
+    const sizes = new ResizeObserver(() => {
+        noteWidth()
+        drawShade()
+        if (writingCell?.node.isConnected && writingCell.node === document.activeElement) reveal(writingCell.node)
+    })
+    sizes.observe(element)
+    element.addEventListener('scroll', drawShade, { passive: true })
+    element.addEventListener('touchstart', start, { passive: true })
+    element.addEventListener('wheel', start, { passive: true })
+    element.addEventListener('mousedown', start)
+    element.addEventListener('touchmove', move, { passive: true })
+    stopFollowing = () => {
+        sizes.disconnect()
+        element.removeEventListener('scroll', drawShade)
+        element.removeEventListener('touchstart', start)
+        element.removeEventListener('wheel', start)
+        element.removeEventListener('mousedown', start)
+        element.removeEventListener('touchmove', move)
+        element.classList.remove('between-columns')
+        element.style.removeProperty('--screen')
+    }
+}
+onDestroy(() => stopFollowing?.())
+
+// At the right edge, while the table goes on there.
+function drawShade() {
+    const hasMore = scroller?.isConnected && scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft > 2
+    if (!hasMore) {
+        shade = null
+        return
+    }
+    const { top, height } = scroller.getBoundingClientRect()
+    if (shade?.top !== top || shade?.height !== height) shade = { top, height }
+}
+
+// Brings the cell being written in into view: below the header, and sideways
+// only as far as its hidden edge.
+function reveal(node) {
+    if (!scroller || !node.isConnected) return
+    const cell = node.parentElement.getBoundingClientRect()
+    const view = scroller.getBoundingClientRect()
+    const top = view.top + (editableTable.tHead?.offsetHeight ?? 0)
+    if (cell.width <= view.width) {
+        if (cell.left < view.left) scroller.scrollLeft -= view.left - cell.left
+        else if (cell.right > view.right) scroller.scrollLeft += cell.right - view.right
+    }
+    // A taller one follows its caret.
+    if (cell.height <= view.bottom - top - 8) {
+        if (cell.top < top) scroller.scrollTop -= top - cell.top
+        else if (cell.bottom > view.bottom - 8) scroller.scrollTop += cell.bottom - view.bottom + 8
+    }
+}
+
+// `{ row, columnName, node, opened }`: the cell with the caret, and what it held
+// when it got it.
+let writingCell = null
+$: cellTools = isPhone && writingCell ? { cell: toolsFor(writingCell, items, visibleItems, hasActiveFilters) } : null
+
+function startWriting({ target }) {
+    if (!isPhone) return
+    for (const [row, editors] of cellEditors) {
+        for (const [columnName, { node }] of editors) {
+            if (node !== target) continue
+            if (writingCell && writingCell.row !== row) dropRowLeftEmpty(writingCell.row)
+            if (writingCell?.node !== node) writingCell = { row, columnName, node, opened: String(row[columnName] ?? '') }
+            scroller?.classList.add('between-columns')
+            // The tap puts the caret in after the focus.
+            requestAnimationFrame(() => document.activeElement === node && reveal(node))
+            return
+        }
+    }
+}
+
+function endWriting() {
+    if (writingCell) setTimeout(() => {
+        // A question or the file form gives the caret back.
+        if (!writingCell || editableTable?.querySelector('td > [contenteditable]:focus') || document.querySelector('.app-dialog-container, .modal-container')) return
+        dropRowLeftEmpty(writingCell.row)
+        writingCell = null
+    })
+}
+
+// Nothing in it but line breaks and what they are wrapped in.
+const isEmptyRow = (row) =>
+    Object.values(row).every((value) => cellText(value) === '' && !/<(?!\/?(br|div|span|b|i|u)\b)/i.test(String(value ?? '')))
+
+// A new row in which nothing was typed leaves nothing behind.
+function dropRowLeftEmpty(row) {
+    if (!isNewAndEmpty(row) || items.length === 1 || !canEditTable(row)) return
+    const { change } = tableHistory.undo(items)
+    ;({ currentPage, overflowCount } = change.beforeView)
+    refreshTableStructure()
+}
+
+// A word the keyboard still holds is in the row, and not yet in the history.
+const isNewAndEmpty = (row) => tableHistory.hasJustAdded(row) && isEmptyRow(row)
+
+const editorOf = ({ row, columnName }) => cellEditors.get(row)?.get(columnName)
+
+// A phone's keyboard holds the last word until a space, and a tool may not wait
+// for that.
+const afterWord = (run) => (...args) => {
+    if (writingCell) editorOf(writingCell)?.finishComposition()
+    return run(...args)
+}
+
+function toolsFor({ row, columnName, node, opened }) {
+    const column = columns.find(({ name }) => name === columnName)
+    const lastColumn = columns.filter(({ type }) => type !== 'Computed').at(-1)
+    const index = items.indexOf(row)
+    const isTextPlain = Boolean(column?.type)
+    const isComposing = editorOf({ row, columnName })?.composing
+    const html = String(row[columnName] ?? '')
+    let suggestions = []
+    if (column?.autocomplete === 'Yes') {
+        suggestions = html === opened
+            ? getColumnSuggestions(column)
+                .filter((suggestion) => suggestion !== suggestionText(column, html))
+                .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+            : matchingSuggestions(column, html)
+    }
+    return {
+        node,
+        suggestions,
+        pick: afterWord((suggestion) => editorOf({ row, columnName })?.replaceText(suggestion)),
+        canUndo: tableHistory.canUndo || isComposing,
+        canRedo: tableHistory.canRedo && !isComposing,
+        undo: afterWord(() => applyTableHistory(false)),
+        redo: afterWord(() => applyTableHistory(true)),
+        format: isTextPlain ? null : [
+            { label: 'Bold', run: afterWord(() => document.execCommand('bold')) },
+            { label: 'Link', icon: 'link', run: () => insertWebLink(node) },
+            { label: 'File', icon: 'picture', run: () => insertFile(node) },
+        ],
+        rowChanges: hasActiveFilters ? null : [
+            ...(isNewAndEmpty(row) ? [] : [
+                { label: 'Insert row above', run: afterWord(() => insertRow(index, true)) },
+                { label: 'Insert row below', run: afterWord(() => insertRow(index, false)) },
+            ]),
+            { label: 'Delete row', danger: true, run: () => askToDeleteRow(row) },
+        ],
+        isLast: row === visibleItems.at(-1) && columnName === lastColumn?.name,
+        next: () => writeInNext(node),
+    }
+}
+
+function writeInNext(node) {
+    const nodes = [...editableTable.querySelectorAll('tbody > tr > td > div[contenteditable]')]
+    writeAtEnd(nodes[nodes.indexOf(node) + 1])
+}
+
+function writeAtEnd(node) {
+    if (!node) return
+    node.focus({ preventScroll: true })
+    restoreCellSelection(node, null)
+}
+
+// In a row made tall by another cell, the text's box ends above the tap.
+function tapBelowText({ target }) {
+    const isSelecting = target.contains(document.activeElement)
+    if (isPhone && target.tagName === 'TD' && !isSelecting) writeAtEnd(target.querySelector(':scope > [contenteditable]'))
+}
+
+async function askToDeleteRow(row) {
+    if (!isEmptyRow(row) && !(await showConfirm('Delete this row?', { confirmLabel: 'Delete', danger: true }))) return
+    const index = items.indexOf(row)
+    if (index >= 0) deleteRow(index)
+}
+
+const addRowAtEnd = afterWord(() => {
+    if (writingCell) dropRowLeftEmpty(writingCell.row)
+    addRowAt(items.length, captureTableFocus(items.at(-1)))
+})
+
+function insertFile(node) {
+    currentTd = node
+    saveCursorPosition()
+    insertFileModalLinkLabel = window.getSelection().toString()
+    showInsertFileModal = true
+}
+
+async function insertWebLink(node) {
+    const returnToText = keepSelection(node)
+    const address = await showPrompt('Enter link')
+    returnToText()
+    if (address) insertLink(address)
+}
+
+// Puts the link in place of the selected words, or around them without a `label`.
+function insertLink(address, label = null) {
+    const node = document.activeElement
+    if (isInBareLine(node)) document.execCommand('formatBlock', false, 'div')
+    const selection = window.getSelection()
+    const range = selection.getRangeAt(0)
+    const words = range.extractContents()
+    const link = document.createElement('a')
+    link.href = address
+    link.target = '_blank'
+    link.contentEditable = 'false'
+    if (label !== null) link.textContent = label
+    else if (words.textContent.trim()) link.append(words)
+    else link.textContent = address
+    range.insertNode(link)
+    range.setStartAfter(link)
+    range.collapse(true)
+    selection.removeAllRanges()
+    selection.addRange(range)
+    node.dispatchEvent(new InputEvent('input', { inputType: 'insertLink', bubbles: true }))
+}
+
+// The filter in effect shows above the bar at the bottom.
+let ownNote = null
+$: noteFilter(isPhone && hasActiveFilters && loaded && !configuration && !statsView ? activeFilters : null)
+
+function noteFilter(filters) {
+    if (!filters && !ownNote) return
+    const names = columns.filter(({ name }) => filters?.[name]?.size).map(({ name, label }) => label || name)
+    const before = ownNote
+    ownNote = filters && { text: `Filtered by ${names.join(', ')}`, label: 'Clear Filters', run: clearAllFilters }
+    pageNote.update((shown) => ownNote ?? (shown === before ? null : shown))
+}
+onDestroy(() => noteFilter(null))
 
 function addTableButton() {
     const button = newTableButton()
@@ -1841,24 +2226,40 @@ async function deleteTableButton(button) {
     {/if}
     {#if !configuration}
         {#if !statsView}
-        {#if hasActiveFilters && loaded}
+        {#if hasActiveFilters && loaded && !isPhone}
             <div class="filter-clear" on:click={clearAllFilters}>
                 ✕ Clear Filters
             </div>
         {/if}
-        <div class="table-view">
+        <div class="table-view" class:phone-table={isPhone}>
         <table
             on:paste={handlePaste}
             on:keydown={handleTableHistoryKeydown}
+            on:focusin={startWriting}
+            on:focusout={endWriting}
+            on:click={tapBelowText}
+            on:load|capture={fitSameRows}
+            use:writingTools={cellTools}
             tabindex="-1"
             class="editable-table {(note && note.trim()) || showButtonsRow ? 'has-content-below' : ''}"
             bind:this={editableTable}
             {style}
+            class:fitted={phoneColumns}
+            style:width={phoneColumns ? `${phoneColumns.widths.reduce((sum, width) => sum + width, rowButtonsWidth)}px` : null}
         >
+            {#if phoneColumns}
+                <colgroup>
+                    {#each columns as _, index}
+                        <col style="width: {phoneColumns.widths[index]}px" />
+                    {/each}
+                    {#if rowButtonsWidth}<col style="width: {rowButtonsWidth}px" />{/if}
+                </colgroup>
+            {/if}
             <thead>
                 <tr>
-                    {#each columns as column}
+                    {#each columns as column, index}
                         <th
+                            class:upright={phoneColumns?.upright[index]}
                             style={column.wrap === 'No'
                                 ? 'white-space: nowrap;'
                                 : ''}
@@ -1943,7 +2344,7 @@ async function deleteTableButton(button) {
                                 {/if}
                             </td>
                         {/each}
-                        {#if pageContentOverride === undefined && viewOnly === false && !hasActiveFilters}
+                        {#if pageContentOverride === undefined && viewOnly === false && !hasActiveFilters && !(isPhone && hasEditableColumn)}
                             <td class="table-actions">
                                 <button
                                     aria-label="Insert row below"
@@ -2007,7 +2408,38 @@ async function deleteTableButton(button) {
                 </tr>
             {/if}
         </table>
-        {#if showPagination}
+        {#if phoneColumns}
+            {#each phoneColumns.widths as width, index}
+                <div class="column-start" style="left: {phoneColumns.widths.slice(0, index).reduce((sum, before) => sum + before, 0)}px"></div>
+            {/each}
+        {/if}
+        {#if isPhone && loaded && !viewOnly && !hasActiveFilters && columns.length && currentPage === totalPages}
+            <button type="button" class="add-row" bind:this={addRowButton} on:mousedown|preventDefault on:click={addRowAtEnd}>+ Add row</button>
+        {/if}
+        {#if showPagination && isPhone}
+            <div class="pager">
+                <button type="button" aria-label="First page" disabled={currentPage === 1} on:click={() => goToPage(1)}><Icon name="first" /></button>
+                <button type="button" aria-label="Previous page" disabled={currentPage === 1} on:click={() => goToPage(currentPage - 1)}><Icon name="back" /></button>
+                <label
+                    >Page <input
+                        class="input"
+                        type="number"
+                        inputmode="numeric"
+                        min="1"
+                        max={totalPages}
+                        value={currentPage}
+                        aria-label="Go to page"
+                        on:focus={(event) => event.target.select()}
+                        on:change={(event) => {
+                            gotoPage(event.target.value)
+                            event.target.value = currentPage
+                        }}
+                    /> / {totalPages}</label
+                >
+                <button type="button" aria-label="Next page" disabled={currentPage === totalPages} on:click={() => goToPage(currentPage + 1)}><Icon name="next" /></button>
+                <button type="button" aria-label="Last page" disabled={currentPage === totalPages} on:click={() => goToPage(totalPages)}><Icon name="last" /></button>
+            </div>
+        {:else if showPagination}
             <div class="pager">
                 <button
                     on:click={() => goToPage(1)}
@@ -2090,6 +2522,9 @@ async function deleteTableButton(button) {
             <div class="table-note" style="margin-top: 1em;">
                 {@html note}
             </div>
+        {/if}
+        {#if shade}
+            <div class="table-goes-on" style="top: {shade.top}px; height: {shade.height}px"></div>
         {/if}
         </div>
         {:else}
@@ -2613,6 +3048,20 @@ for (const row of rows) {
     {@const uniqueVals = getUniqueColumnValues(colName)}
     {@const allowed = activeFilters[colName] ?? new Set()}
     {@const allChecked = uniqueVals.every((v) => allowed.has(v))}
+    {#if isPhone}
+        <PhoneSheet label="Filter {columns.find(({ name }) => name === colName)?.label || colName}" onClose={closeFilterDropdown}>
+            <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+            <div class="filter-sheet" on:click|stopPropagation>
+                <div class="head"><strong>Filter {columns.find(({ name }) => name === colName)?.label || colName}</strong></div>
+                <div class="checks">
+                    <label><input type="checkbox" checked={allChecked} on:change={() => toggleSelectAll(colName)} />(Select All)</label>
+                    {#each uniqueVals as val}
+                        <label><input type="checkbox" checked={allowed.has(val)} on:change={() => toggleFilterValue(colName, val)} />{val === '' ? '(Blank)' : val}</label>
+                    {/each}
+                </div>
+            </div>
+        </PhoneSheet>
+    {:else}
     <div
         class="filter-dropdown"
         style="top: {filterDropdown.position.top}px; left: {filterDropdown.position.left}px;"
@@ -2639,6 +3088,7 @@ for (const row of rows) {
             {/each}
         </div>
     </div>
+    {/if}
 {/if}
 
 {#if showPullModal}
@@ -2658,6 +3108,7 @@ for (const row of rows) {
         bind:contentEditableDivToFocus={currentTd}
         bind:insertFileModalLinkLabel
         bind:showInsertFileModal
+        onInsertLink={isPhone ? insertLink : null}
     ></InsertFileModal>
 {/if}
 

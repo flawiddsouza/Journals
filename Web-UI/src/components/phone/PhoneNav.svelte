@@ -6,6 +6,7 @@ import { onDestroy, onMount, tick } from 'svelte'
 import Icon from './Icon.svelte'
 import PageRow from './PageRow.svelte'
 import PhoneSheet from './PhoneSheet.svelte'
+import CellBar from './CellBar.svelte'
 import WritingBar from './WritingBar.svelte'
 import PageContextMenu from '../PageContextMenu.svelte'
 import AddPageModal from '../Modals/AddPageModal.svelte'
@@ -15,7 +16,7 @@ import { arrived, showAlert } from '../../helpers/dialogs.js'
 import { closeEverything, noticeOpening, onPhoneBack } from '../../helpers/phoneBack.js'
 import { askUncrossed } from '../../helpers/pageListAnswers.js'
 import { isUnlocked, keepUnlocked } from '../../helpers/unlockedPages.js'
-import { itemMenu, pageMenus } from '../../helpers/phoneFrame.js'
+import { itemMenu, pageMenus, pageNote } from '../../helpers/phoneFrame.js'
 import { followWriting, pagePick, writing } from '../../helpers/phoneWriting.js'
 import { rankResults, searchWords, snippetParts, toResult } from '../../helpers/pageSearch.js'
 import { eventStore, role } from '../../stores.js'
@@ -432,9 +433,17 @@ onDestroy(() => itemMenu.set(null))
 onDestroy(() => clearTimeout(searchTimer))
 </script>
 
-{#if $writing}
+{#if $writing?.cell}
+    <CellBar cell={$writing.cell} />
+{:else if $writing}
     <WritingBar {...$writing} />
 {:else}
+{#if $pageNote}
+    <div class="phone-note">
+        <span>{$pageNote.text}</span>
+        <button type="button" on:click={$pageNote.run}>{$pageNote.label}</button>
+    </div>
+{/if}
 <nav class="phone-bar">
     <button type="button" class="where" aria-label="Your pages. Open: {openName}" on:click={openPages}>
         <Icon name="menu" size={20} />

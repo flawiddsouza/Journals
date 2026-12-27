@@ -627,13 +627,19 @@ test.describe('phone, what a person does next', () => {
       await line.waitFor()
       // Some editors go to their end once they are ready.
       await page.waitForTimeout(500)
-      await line.evaluate((element) => element.scrollIntoView({ block: 'start' }))
+      await line.evaluate((element) => {
+        element.scrollIntoView({ block: 'start' })
+        const header = element.closest('table')?.querySelector('thead th')
+        if (header) element.closest('main').scrollTop -= header.offsetHeight
+      })
       await page.waitForTimeout(300)
-      // How far the line is below the top edge of what scrolls it.
+      // How far the line is below the top edge of what scrolls it, or below the
+      // header row that a table keeps there.
       const below = () => line.evaluate((element) => {
         let scroller = element.parentElement
         while (scroller.scrollHeight <= scroller.clientHeight || !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement
-        return Math.abs(element.getBoundingClientRect().top - scroller.getBoundingClientRect().top)
+        const header = element.closest('table')?.querySelector('thead th')
+        return Math.abs(element.getBoundingClientRect().top - (header?.getBoundingClientRect().bottom ?? scroller.getBoundingClientRect().top))
       })
       // The last two turns are those of a narrower phone, which keeps its layout.
       for (const [width, height, frame] of [[844, 390, '.journal-left-sidebar'], [390, 844, '.phone-bar'], [740, 360, '.phone-bar'], [360, 740, '.phone-bar']]) {

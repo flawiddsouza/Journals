@@ -33,3 +33,7 @@ export const itemMenu = writable(null)
 
 /** Svelte context: how many page groups and Favorites a page sits inside. */
 export const PAGE_DEPTH = 'pageDepth'
+
+/** `{ text, label, run }`: a line above the bar about the open page, with one
+ *  button. Null for none. */
+export const pageNote = writable(null)
