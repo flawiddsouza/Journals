@@ -19,8 +19,6 @@ let flipDurationMs = 300
 
 // On touch devices, require drag handles; desktop keeps free dragging.
 const isTouch = isTouchPrimary()
-const cardsDndAction = isTouch ? dragHandleZone : dndzone
-const boardsDndAction = isTouch ? dragHandleZone : dndzone
 
 function formatDate(dateString) {
     if (!dateString) return ''
@@ -98,6 +96,13 @@ $: if (pageContentOverride !== undefined) {
 }
 
 $: fetchPage(pageId)
+
+$: emptyMessage = (board) =>
+    board.cards.length > 0
+        ? null
+        : viewOnly
+          ? 'No cards'
+          : 'Drag cards here or click + to add a card'
 
 function defaultBoards() {
     return [
@@ -327,11 +332,24 @@ function handleBoardsDndFinalize(e) {
     boards = e.detail.items
     savePageContent()
 }
+
+/** A click ends a drag that the keyboard started, as Escape does. The library
+ *  would start dragging the clicked board instead, which takes the focus from
+ *  the title or description the click opened. */
+function endKeyboardDrag() {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+}
 </script>
 
-<div class="kanban-container" {style}>
+<!-- A drag zone may hold only its items. On any other child the library crashes
+     when a drag starts from the keyboard, so "Add Board" sits over the zone and
+     an empty board's text comes from CSS. -->
+<!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+<div class="kanban-container" {style} on:click|capture={endKeyboardDrag}>
     {#if loaded}
         {#if isTouch}
+            <!-- The finger decides where a drop lands, as the middle of a card is
+                 off the screen by the time it reaches the next board. -->
             <section
                 use:dragHandleZone={{
                     items: boards,
@@ -339,6 +357,7 @@ function handleBoardsDndFinalize(e) {
                     type: 'boards',
                     dragDisabled: viewOnly,
                     dropTargetStyle: { outline: 'none' },
+                    useCursorForDetection: true,
                 }}
                 on:consider={handleBoardsDndConsider}
                 on:finalize={handleBoardsDndFinalize}
@@ -351,14 +370,15 @@ function handleBoardsDndFinalize(e) {
                     >
                         <div class="kanban-board-header">
                             <div class="board-title-row">
-                                {#if isTouch && !viewOnly}
-                                    <button
+                                {#if !viewOnly}
+                                    <!-- Not a <button>: the library ignores a press on one.
+                                         It adds the button role and tab stop itself. -->
+                                    <span
                                         class="drag-handle board-handle"
                                         use:dragHandle
                                         aria-label="Drag board"
                                         title="Drag board"
-                                        type="button"
-                                    ></button>
+                                    ></span>
                                 {/if}
                                 <h2>{board.title}</h2>
                             </div>
@@ -385,305 +405,147 @@ function handleBoardsDndFinalize(e) {
                             {/if}
                         </div>
 
-                        {#if isTouch}
-                            <section
-                                use:dragHandleZone={{
-                                    items: board.cards,
-                                    flipDurationMs,
-                                    type: 'cards',
-                                    dragDisabled: viewOnly,
-                                }}
-                                on:consider={(e) =>
-                                    handleBoardCardsDndConsider(e, board.id)}
-                                on:finalize={(e) =>
-                                    handleBoardCardsDndFinalize(e, board.id)}
-                                class="kanban-cards"
-                            >
-                                {#each board.cards as card (card.id)}
-                                    <div
-                                        class="kanban-card"
-                                        animate:flip={{
-                                            duration: flipDurationMs,
-                                        }}
-                                    >
-                                        <div class="kanban-card-header">
-                                            {#if isTouch && !viewOnly}
-                                                <!-- Drag handle (touch-only) -->
+                        <section
+                            use:dragHandleZone={{
+                                items: board.cards,
+                                flipDurationMs,
+                                type: 'cards',
+                                dragDisabled: viewOnly,
+                                useCursorForDetection: true,
+                            }}
+                            on:consider={(e) =>
+                                handleBoardCardsDndConsider(e, board.id)}
+                            on:finalize={(e) =>
+                                handleBoardCardsDndFinalize(e, board.id)}
+                            class="kanban-cards"
+                            data-empty-message={emptyMessage(board)}
+                        >
+                            {#each board.cards as card (card.id)}
+                                <div
+                                    class="kanban-card"
+                                    animate:flip={{
+                                        duration: flipDurationMs,
+                                    }}
+                                >
+                                    <div class="kanban-card-header">
+                                        {#if !viewOnly}
+                                            <!-- Drag handle (touch-only) -->
+                                            <span
+                                                class="drag-handle"
+                                                use:dragHandle
+                                                aria-label="Drag card"
+                                                title="Drag"
+                                            ></span>
+                                        {/if}
+                                        {#if getCardEditState(card.id).isEditing && !viewOnly}
+                                            <input
+                                                type="text"
+                                                class="card-title-input"
+                                                bind:value={card.title}
+                                                on:blur={() =>
+                                                    saveCardTitle(
+                                                        board.id,
+                                                        card.id,
+                                                        card.title,
+                                                    )}
+                                                on:keydown={(e) =>
+                                                    e.key === 'Enter' &&
+                                                    saveCardTitle(
+                                                        board.id,
+                                                        card.id,
+                                                        card.title,
+                                                    )}
+                                                use:selectTextOnMount
+                                                data-card-id={card.id}
+                                                autofocus
+                                                spellcheck="false"
+                                            />
+                                        {:else}
+                                            <h3
+                                                on:dblclick={() =>
+                                                    !viewOnly &&
+                                                    handleEditCard(
+                                                        board.id,
+                                                        card.id,
+                                                    )}
+                                            >
+                                                {card.title}
+                                            </h3>
+                                        {/if}
+                                        {#if !viewOnly}
+                                            <div class="card-actions">
                                                 <button
-                                                    class="drag-handle"
-                                                    use:dragHandle
-                                                    aria-label="Drag card"
-                                                    title="Drag"
-                                                    type="button"
-                                                ></button>
-                                            {/if}
-                                            {#if getCardEditState(card.id).isEditing && !viewOnly}
-                                                <input
-                                                    type="text"
-                                                    class="card-title-input"
-                                                    bind:value={card.title}
-                                                    on:blur={() =>
-                                                        saveCardTitle(
-                                                            board.id,
-                                                            card.id,
-                                                            card.title,
-                                                        )}
-                                                    on:keydown={(e) =>
-                                                        e.key === 'Enter' &&
-                                                        saveCardTitle(
-                                                            board.id,
-                                                            card.id,
-                                                            card.title,
-                                                        )}
-                                                    use:selectTextOnMount
-                                                    data-card-id={card.id}
-                                                    autofocus
-                                                    spellcheck="false"
-                                                />
-                                            {:else}
-                                                <h3
-                                                    on:dblclick={() =>
-                                                        !viewOnly &&
+                                                    class="icon-button"
+                                                    on:click={() =>
                                                         handleEditCard(
                                                             board.id,
                                                             card.id,
                                                         )}
+                                                    title="Edit Title"
+                                                    >✎</button
                                                 >
-                                                    {card.title}
-                                                </h3>
-                                            {/if}
-                                            {#if !viewOnly}
-                                                <div class="card-actions">
-                                                    <button
-                                                        class="icon-button"
-                                                        on:click={() =>
-                                                            handleEditCard(
-                                                                board.id,
-                                                                card.id,
-                                                            )}
-                                                        title="Edit Title"
-                                                        >✎</button
-                                                    >
-                                                    <button
-                                                        class="icon-button"
-                                                        on:click={() =>
-                                                            handleEditCardDescription(
-                                                                board.id,
-                                                                card.id,
-                                                            )}
-                                                        title="Edit Description"
-                                                        >✐</button
-                                                    >
-                                                    <button
-                                                        class="icon-button delete"
-                                                        on:click={() =>
-                                                            handleDeleteCard(
-                                                                board.id,
-                                                                card.id,
-                                                            )}
-                                                        title="Delete Card"
-                                                        >×</button
-                                                    >
-                                                </div>
-                                            {/if}
-                                        </div>
-                                        {#if getCardEditState(card.id).isEditingDescription && !viewOnly}
-                                            <textarea
-                                                class="card-description-input"
-                                                bind:value={card.description}
-                                                on:blur={() =>
-                                                    saveCardDescription(
-                                                        board.id,
-                                                        card.id,
-                                                        card.description,
-                                                    )}
-                                                autofocus
-                                                spellcheck="false"
-                                            ></textarea>
-                                        {:else if card.description}
-                                            <div
-                                                class="kanban-card-description"
-                                                on:dblclick={() =>
-                                                    !viewOnly &&
-                                                    handleEditCardDescription(
-                                                        board.id,
-                                                        card.id,
-                                                    )}
-                                            >
-                                                {card.description}
-                                            </div>
-                                        {/if}
-
-                                        {#if card.createdAt}
-                                            <div class="kanban-card-timestamp">
-                                                Created: {formatDate(
-                                                    card.createdAt,
-                                                )}
-                                            </div>
-                                        {/if}
-                                    </div>
-                                {/each}
-
-                                {#if board.cards.length === 0}
-                                    <div class="empty-board-message">
-                                        {#if viewOnly}
-                                            No cards
-                                        {:else}
-                                            Drag cards here or click + to add a
-                                            card
-                                        {/if}
-                                    </div>
-                                {/if}
-                            </section>
-                        {:else}
-                            <!-- Desktop cards DnD -->
-                            <section
-                                use:dndzone={{
-                                    items: board.cards,
-                                    flipDurationMs,
-                                    type: 'cards',
-                                    dragDisabled: viewOnly,
-                                }}
-                                on:consider={(e) =>
-                                    handleBoardCardsDndConsider(e, board.id)}
-                                on:finalize={(e) =>
-                                    handleBoardCardsDndFinalize(e, board.id)}
-                                class="kanban-cards"
-                            >
-                                {#each board.cards as card (card.id)}
-                                    <div
-                                        class="kanban-card"
-                                        animate:flip={{
-                                            duration: flipDurationMs,
-                                        }}
-                                    >
-                                        <div class="kanban-card-header">
-                                            {#if getCardEditState(card.id).isEditing && !viewOnly}
-                                                <input
-                                                    type="text"
-                                                    class="card-title-input"
-                                                    bind:value={card.title}
-                                                    on:blur={() =>
-                                                        saveCardTitle(
-                                                            board.id,
-                                                            card.id,
-                                                            card.title,
-                                                        )}
-                                                    on:keydown={(e) =>
-                                                        e.key === 'Enter' &&
-                                                        saveCardTitle(
-                                                            board.id,
-                                                            card.id,
-                                                            card.title,
-                                                        )}
-                                                    use:selectTextOnMount
-                                                    data-card-id={card.id}
-                                                    autofocus
-                                                    spellcheck="false"
-                                                />
-                                            {:else}
-                                                <h3
-                                                    on:dblclick={() =>
-                                                        !viewOnly &&
-                                                        handleEditCard(
+                                                <button
+                                                    class="icon-button"
+                                                    on:click={() =>
+                                                        handleEditCardDescription(
                                                             board.id,
                                                             card.id,
                                                         )}
+                                                    title="Edit Description"
+                                                    >✐</button
                                                 >
-                                                    {card.title}
-                                                </h3>
-                                            {/if}
-                                            {#if !viewOnly}
-                                                <div class="card-actions">
-                                                    <button
-                                                        class="icon-button"
-                                                        on:click={() =>
-                                                            handleEditCard(
-                                                                board.id,
-                                                                card.id,
-                                                            )}
-                                                        title="Edit Title"
-                                                        >✎</button
-                                                    >
-                                                    <button
-                                                        class="icon-button"
-                                                        on:click={() =>
-                                                            handleEditCardDescription(
-                                                                board.id,
-                                                                card.id,
-                                                            )}
-                                                        title="Edit Description"
-                                                        >✐</button
-                                                    >
-                                                    <button
-                                                        class="icon-button delete"
-                                                        on:click={() =>
-                                                            handleDeleteCard(
-                                                                board.id,
-                                                                card.id,
-                                                            )}
-                                                        title="Delete Card"
-                                                        >×</button
-                                                    >
-                                                </div>
-                                            {/if}
-                                        </div>
-                                        {#if getCardEditState(card.id).isEditingDescription && !viewOnly}
-                                            <textarea
-                                                class="card-description-input"
-                                                bind:value={card.description}
-                                                on:blur={() =>
-                                                    saveCardDescription(
-                                                        board.id,
-                                                        card.id,
-                                                        card.description,
-                                                    )}
-                                                autofocus
-                                                spellcheck="false"
-                                            ></textarea>
-                                        {:else if card.description}
-                                            <div
-                                                class="kanban-card-description"
-                                                on:dblclick={() =>
-                                                    !viewOnly &&
-                                                    handleEditCardDescription(
-                                                        board.id,
-                                                        card.id,
-                                                    )}
-                                            >
-                                                {card.description}
+                                                <button
+                                                    class="icon-button delete"
+                                                    on:click={() =>
+                                                        handleDeleteCard(
+                                                            board.id,
+                                                            card.id,
+                                                        )}
+                                                    title="Delete Card"
+                                                    >×</button
+                                                >
                                             </div>
                                         {/if}
-
-                                        {#if card.createdAt}
-                                            <div class="kanban-card-timestamp">
-                                                Created: {formatDate(
-                                                    card.createdAt,
+                                    </div>
+                                    {#if getCardEditState(card.id).isEditingDescription && !viewOnly}
+                                        <textarea
+                                            class="card-description-input"
+                                            bind:value={card.description}
+                                            on:blur={() =>
+                                                saveCardDescription(
+                                                    board.id,
+                                                    card.id,
+                                                    card.description,
                                                 )}
-                                            </div>
-                                        {/if}
-                                    </div>
-                                {/each}
+                                            autofocus
+                                            spellcheck="false"
+                                        ></textarea>
+                                    {:else if card.description}
+                                        <div
+                                            class="kanban-card-description"
+                                            on:dblclick={() =>
+                                                !viewOnly &&
+                                                handleEditCardDescription(
+                                                    board.id,
+                                                    card.id,
+                                                )}
+                                        >
+                                            {card.description}
+                                        </div>
+                                    {/if}
 
-                                {#if board.cards.length === 0}
-                                    <div class="empty-board-message">
-                                        {#if viewOnly}
-                                            No cards
-                                        {:else}
-                                            Drag cards here or click + to add a
-                                            card
-                                        {/if}
-                                    </div>
-                                {/if}
-                            </section>
-                        {/if}
+                                    {#if card.createdAt}
+                                        <div class="kanban-card-timestamp">
+                                            Created: {formatDate(
+                                                card.createdAt,
+                                            )}
+                                        </div>
+                                    {/if}
+                                </div>
+                            {/each}
+                        </section>
                     </div>
                 {/each}
-                {#if !viewOnly}
-                    <div class="add-board">
-                        <button on:click={handleAddBoard}>Add Board +</button>
-                    </div>
-                {/if}
             </section>
         {:else}
             <!-- Desktop boards DnD -->
@@ -744,6 +606,7 @@ function handleBoardsDndFinalize(e) {
                             on:finalize={(e) =>
                                 handleBoardCardsDndFinalize(e, board.id)}
                             class="kanban-cards"
+                            data-empty-message={emptyMessage(board)}
                         >
                             {#each board.cards as card (card.id)}
                                 <div
@@ -856,25 +719,18 @@ function handleBoardsDndFinalize(e) {
                                     {/if}
                                 </div>
                             {/each}
-
-                            {#if board.cards.length === 0}
-                                <div class="empty-board-message">
-                                    {#if viewOnly}
-                                        No cards
-                                    {:else}
-                                        Drag cards here or click + to add a card
-                                    {/if}
-                                </div>
-                            {/if}
                         </section>
                     </div>
                 {/each}
-                {#if !viewOnly}
-                    <div class="add-board">
-                        <button on:click={handleAddBoard}>Add Board +</button>
-                    </div>
-                {/if}
             </section>
+        {/if}
+        {#if !viewOnly}
+            <div
+                class="add-board"
+                style:margin-left="calc({boards.length} * (300px + 1rem))"
+            >
+                <button on:click={handleAddBoard}>Add Board +</button>
+            </div>
         {/if}
     {:else}
         <div>Loading...</div>
@@ -882,13 +738,19 @@ function handleBoardsDndFinalize(e) {
 </div>
 
 <style>
+/* The zone of the boards fills the row, so a board can be dropped anywhere in
+   it. Add Board lies over it in the same cell, moved past the last board by the
+   width and gap of each. */
 .kanban-container {
+    display: grid;
+    grid-template: 100% / minmax(max-content, 1fr);
     height: 100%;
     overflow: auto;
     padding: 1rem 0;
 }
 
 .kanban-boards {
+    grid-area: 1 / 1;
     display: flex;
     gap: 1rem;
     height: 100%;
@@ -1035,6 +897,8 @@ function handleBoardsDndFinalize(e) {
 }
 
 .add-board {
+    grid-area: 1 / 1;
+    justify-self: start;
     display: flex;
     align-items: flex-start;
     min-width: fit-content;
@@ -1052,7 +916,9 @@ function handleBoardsDndFinalize(e) {
     background: #e4e5e7;
 }
 
-.empty-board-message {
+.kanban-cards[data-empty-message]::before {
+    content: attr(data-empty-message);
+    box-sizing: border-box;
     color: #8e8e8e;
     text-align: center;
     padding: 1rem;
@@ -1090,8 +956,8 @@ function handleBoardsDndFinalize(e) {
 /* Mobile/touch ergonomics: allow natural panning and reduce accidental drags */
 @media (pointer: coarse) {
     .kanban-cards {
-        /* Vertical scroll should be natural inside lists */
-        touch-action: pan-y;
+        /* Up and down scrolls the list, sideways goes to the next board */
+        touch-action: pan-x pan-y;
         -webkit-overflow-scrolling: touch;
     }
     .kanban-boards {
