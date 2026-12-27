@@ -1,6 +1,7 @@
 <script>
 import { showConfirm, showPrompt } from '../../helpers/dialogs.js'
 import { tellSaveFailed } from '../../helpers/pageRevisions.js'
+import { opensWithCaret, pickPage, stampTools, writingTools } from '../../helpers/phoneWriting.js'
 export let pageId = null
 export let viewOnly = false
 export let pageContentOverride = undefined
@@ -43,6 +44,7 @@ let insertFileModalLinkLabel = ''
 let savedCursorPosition = null
 
 import { baseURL } from '../../../config.js'
+import { phoneFrame } from '../../helpers/phoneFrame.js'
 
 function saveCursorPosition() {
     savedCursorPosition = window.getSelection().getRangeAt(0)
@@ -542,6 +544,59 @@ function saveImageWidth(image, width) {
     return view.nodeDOM(position)
 }
 
+function insertFile() {
+    const { from, to } = editor.state.selection
+    insertFileModalLinkLabel = editor.state.doc.textBetween(from, to, '')
+    saveCursorPosition()
+    showInsertFileModal = true
+}
+
+async function insertWebLink() {
+    // The dialog takes the focus, and when the editor gets it back it may read
+    // a different selection from the page. So the selection is kept here and
+    // put back before it is used.
+    const { from, to } = editor.state.selection
+    const url = await showPrompt('Enter link')
+    if (!url) {
+        if ($phoneFrame) editor?.chain().focus().setTextSelection({ from, to }).run()
+        return
+    }
+    const label = editor.state.doc.textBetween(from, to, '') || url
+    const chain = editor.chain().focus().setTextSelection({ from, to })
+    if (from !== to) chain.deleteSelection()
+    chain.insertContent({
+        type: 'externalLink',
+        attrs: { href: url, label },
+    }).run()
+}
+
+// The bar on a phone.
+async function insertPickedPage() {
+    const { from, to } = editor.state.selection
+    const page = await pickPage()
+    const chain = editor?.chain().focus().setTextSelection({ from, to })
+    if (page) chain?.insertContent({ type: 'pageLink', attrs: { pageId: page.id, pageName: page.name } })
+    chain?.run()
+}
+
+const inText = (command) => () => command(editor.chain().focus()).run()
+const phoneTools = {
+    tools: [
+        { label: 'Undo', icon: 'undo', run: inText((chain) => chain.undo()) },
+        { label: 'Bold', word: 'B', run: inText((chain) => chain.toggleBold()) },
+        { label: 'Checklist', icon: 'check', run: inText((chain) => chain.toggleTaskList()) },
+        { label: 'Bulleted list', icon: 'list', run: inText((chain) => chain.toggleBulletList()) },
+        { label: 'File or image', icon: 'picture', run: () => insertFile() },
+        { label: 'Web link', icon: 'link', run: () => insertWebLink() },
+    ],
+    more: [
+        { label: 'Page link', run: () => insertPickedPage() },
+        { label: 'Table', run: inText((chain) => chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true })) },
+        { label: 'Numbered list', run: inText((chain) => chain.toggleOrderedList()) },
+        ...stampTools((text) => inText((chain) => chain.insertContent(text))()),
+    ],
+}
+
 function pageContainerMounted(element) {
     pageContainer = element
 
@@ -584,32 +639,13 @@ function pageContainerMounted(element) {
 
                 if (event.ctrlKey && event.key.toLowerCase() === 'i') {
                     event.preventDefault()
-                    insertFileModalLinkLabel = editor.state.doc.textBetween(
-                        editor.state.selection.from,
-                        editor.state.selection.to,
-                        ''
-                    )
-                    saveCursorPosition()
-                    showInsertFileModal = true
+                    insertFile()
                     return true
                 }
 
                 if (event.ctrlKey && event.key.toLowerCase() === 'k') {
                     event.preventDefault()
-                    // The dialog takes the focus, and when the editor gets it
-                    // back it may read a different selection from the page. So
-                    // the selection is kept here and put back before it is used.
-                    const { from, to } = editor.state.selection
-                    showPrompt('Enter link').then((url) => {
-                        if (!url) return
-                        const label = editor.state.doc.textBetween(from, to, '') || url
-                        const chain = editor.chain().focus().setTextSelection({ from, to })
-                        if (from !== to) chain.deleteSelection()
-                        chain.insertContent({
-                            type: 'externalLink',
-                            attrs: { href: url, label },
-                        }).run()
-                    })
+                    insertWebLink()
                     return true
                 }
 
@@ -851,6 +887,7 @@ function pageContainerMounted(element) {
         },
     })
 
+    if (!opensWithCaret(pageId)) return
     editor.commands.focus('end')
 
     element.scrollTop = element.scrollHeight
@@ -961,6 +998,7 @@ import { canJoin } from '@tiptap/pm/transform'
             spellcheck="false"
             {style}
             use:pageContainerMounted
+            use:writingTools={phoneTools}
         >
             <div
                 class="flat-table-controls"

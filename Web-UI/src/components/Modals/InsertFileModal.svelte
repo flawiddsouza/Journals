@@ -6,9 +6,11 @@ import {
     restoreCursorPosition,
     insertElementAtCursor,
 } from '../../helpers/cursorHelpers.js'
-import { createEventDispatcher } from 'svelte'
+import { createEventDispatcher, onDestroy } from 'svelte'
 import { baseURL } from '../../../config.js'
 import fetchPlus from '../../helpers/fetchPlus.js'
+import { holdOutsideChanges } from '../../helpers/outsideChanges.js'
+import { phoneFrame } from '../../helpers/phoneFrame.js'
 
 export let pageId = null
 export let savedCursorPosition = null
@@ -21,6 +23,11 @@ export let onInsertImage = null
 let insertFileModalFile = null
 let insertFileModalType = 'file'
 let takeFromClipboard = false
+
+// The upload goes on after the form has closed.
+let uploading = false
+const release = $phoneFrame ? holdOutsideChanges() : () => {}
+onDestroy(() => uploading || release())
 
 async function uploadFile() {
     let clipboardItem = null
@@ -70,7 +77,7 @@ async function uploadFile() {
     }
 
     showInsertFileModal = false
-    contentEditableDivToFocus.focus()
+    contentEditableDivToFocus.focus({ preventScroll: $phoneFrame })
     restoreCursorPosition(savedCursorPosition)
 
     if (insertFileModalType === 'url') {
@@ -98,6 +105,7 @@ async function uploadFile() {
         insertFileModalLinkLabel = ''
     } else if (insertFileModalType === 'file') {
         const loader = createLoader()
+        uploading = true
 
         var data = new FormData()
         if (takeFromClipboard) {
@@ -133,8 +141,20 @@ async function uploadFile() {
 
                 insertFileModalFile = null
                 insertFileModalLinkLabel = ''
+            }, () => {
+                loader.remove()
+                showAlert('File Upload Failed')
             })
+            .finally(release)
     }
+}
+
+function close() {
+    showInsertFileModal = false
+    if (!$phoneFrame) return
+    // Back to writing, where the form was opened from.
+    contentEditableDivToFocus.focus({ preventScroll: true })
+    restoreCursorPosition(savedCursorPosition)
 }
 
 function focus(element) {
@@ -142,8 +162,8 @@ function focus(element) {
 }
 </script>
 
-<Modal on:close-modal={() => (showInsertFileModal = false)}>
-    <form on:submit|preventDefault={uploadFile}>
+<Modal on:close-modal={close}>
+    <form class="insert-file" on:submit|preventDefault={uploadFile}>
         <h2>Insert File</h2>
         <a
             href="#from-url"

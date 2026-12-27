@@ -4,10 +4,15 @@
 
 const EDITABLE = '[contenteditable]:not([contenteditable="false"]), input, textarea'
 
+// Room for a browser bar coming and going, which is no keyboard.
+const BROWSER_BAR = 100
+
 // The line being typed stays above the keyboard once the page got shorter.
 function keepCaretInSight() {
     const field = document.activeElement
-    const scroller = field?.closest(EDITABLE) && field.closest('.journal-page-container')
+    if (!field?.closest(EDITABLE)) return
+    let scroller = field.parentElement
+    while (scroller && !(scroller.scrollHeight > scroller.clientHeight && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement
     if (!scroller) return
     const selection = window.getSelection()
     const range = selection.rangeCount && field.contains(selection.focusNode) ? selection.getRangeAt(0) : null
@@ -16,12 +21,18 @@ function keepCaretInSight() {
     if (below > 0) scroller.scrollTop += below + 24
 }
 
-/** `turned` is called once the page is laid out for a new width. */
-export function followPhoneViewport(turned) {
+/** `turned` is called once the page is laid out for a new width, and
+ *  `keyboardClosed` when the keyboard went away, by the phone's own Back or its
+ *  own button. The field keeps the focus then. */
+export function followPhoneViewport(turned, keyboardClosed) {
     const viewport = window.visualViewport
     const root = document.documentElement
     let height = 0
     let width = root.clientWidth
+    // The window's own height, which a keyboard leaves alone.
+    let windowHeight = root.clientHeight
+    // The most in sight in a window of this size, which is without a keyboard.
+    let tallest = 0
     const measure = () => {
         // Zooming in with two fingers shows less of the page and must not lay it out again.
         const zoom = viewport?.scale ?? 1
@@ -32,8 +43,12 @@ export function followPhoneViewport(turned) {
         // caret can be far from what is being read.
         const isTurn = root.clientWidth !== width
         if (isTurn) turned()
+        if (isTurn || root.clientHeight !== windowHeight) tallest = 0
+        if (height && height < tallest - BROWSER_BAR && next >= tallest - BROWSER_BAR) keyboardClosed()
+        tallest = Math.max(tallest, next)
         if (isTurn ? next < window.innerHeight : next < height) keepCaretInSight()
         width = root.clientWidth
+        windowHeight = root.clientHeight
         height = next
     }
     measure()

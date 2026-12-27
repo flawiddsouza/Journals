@@ -1,10 +1,10 @@
 // The browser loses the place when a phone is turned and the layout changes.
-// Flat Page and Flat Page v2 even change what scrolls: title and all on a phone,
-// only their text otherwise. By the time the app hears of the turn the text is
-// wrapped anew, so the line at the top is noted on scrolling. Task lists and
-// boards keep their place by themselves.
+// Flat Page, Flat Page v2 and Task List even change what scrolls: title and all
+// on a phone, only their text otherwise. By the time the app hears of the turn
+// the text is wrapped anew, so the line at the top is noted on scrolling. Boards
+// keep their place by themselves.
 
-const WRITTEN = 'main:is(.PageType-FlatPage, .PageType-FlatPageV2, .PageType-RichText, .PageType-VersatileCalculator, .PageType-Table)'
+const WRITTEN = 'main:is(.PageType-FlatPage, .PageType-FlatPageV2, .PageType-RichText, .PageType-VersatileCalculator, .PageType-Table, .PageType-TaskList)'
 const NOTE_EVERY = 100
 
 const topOf = (element) => element.getBoundingClientRect().top
@@ -34,7 +34,7 @@ function topAt({ node, offset }) {
     return topOf(range)
 }
 
-const textOf = (page) => page.querySelector('.page-container') ?? page.querySelector('.journal-page-entries')
+const textOf = (page) => page.querySelector('.page-container, .task-list-editor') ?? page.querySelector('.journal-page-entries')
 
 // What scrolls the text of `page` in the layout it has now.
 function scrollerOf(page) {

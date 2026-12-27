@@ -18,6 +18,13 @@ const PATHS = {
     more: 'M5 12h.01M12 12h.01M19 12h.01',
     menu: 'M4 7h16M4 12h16M4 17h16',
     done: 'M5 12l5 5 9-10',
+    undo: 'M9 7L4 12l5 5M4 12h10a5 5 0 010 10h-1',
+    check: 'M4 5h14v14H4zM8 12l3 3 5-6',
+    list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
+    picture: 'M4 5h16v14H4zM4 16l5-5 4 4 3-2 4 4M15 9h.01',
+    link: 'M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1',
+    indent: 'M4 6h16M11 12h9M11 18h9M4 10l4 4-4 4',
+    outdent: 'M4 6h16M11 12h9M11 18h9M8 10l-4 4 4 4',
 }
 
 const PAGE_TYPE_ICONS = {

@@ -1,0 +1,174 @@
+// Writing in a page on a phone: which field has the caret, and the buttons for
+// it that stand on the keyboard in place of the bar.
+
+import { format } from 'date-fns'
+import { get, writable } from 'svelte/store'
+import { onPhoneBack } from './phoneBack.js'
+import { phoneFrame } from './phoneFrame.js'
+
+/** `{ isTitle, tools, more }` while a page is written in, else null. A tool is
+ *  `{ label, run }` with an `icon` or the `word` it shows. `more` are the tools
+ *  behind the plus button. */
+export const writing = writable(null)
+
+const FIELD = '[contenteditable]:not([contenteditable="false"]), textarea, input:not([type="checkbox"])'
+// Written pages without buttons of their own here. They still get Done.
+const PLAIN = 'main:is(.PageType-RichText, .PageType-VersatileCalculator) > .journal-page-entries'
+const TICK_BOX = '.task-list-item > label'
+// The editors tell of a tick by taking the focus a moment after it.
+const TICKING_MS = 700
+
+// The text of each open editor, and its tools.
+const editors = new Map()
+let field = null
+let backDone = null
+let ticking = false
+let tickTimer = null
+
+/** Action: gives the bar `offer` while the caret is in `element`. */
+export function writingTools(element, offer) {
+    editors.set(element, offer)
+    return {
+        update: (changed) => editors.set(element, changed),
+        destroy() {
+            editors.delete(element)
+            follow()
+        },
+    }
+}
+
+function offerFor(element) {
+    if (!element?.matches?.(FIELD)) element = element?.closest?.('[contenteditable]:not([contenteditable="false"])')
+    if (!element) return null
+    if (element.matches('h1.journal-page-title')) return { isTitle: true, tools: [], more: [] }
+    for (const [text, offer] of editors) if (text.contains(element)) return { more: [], ...offer }
+    return element.closest(PLAIN) ? { tools: [], more: [] } : null
+}
+
+function follow() {
+    const active = document.activeElement
+    const offer = get(phoneFrame) ? offerFor(active) : null
+    if (offer && active === field) return
+    field = offer ? active : null
+    writing.set(offer)
+    if (offer) backDone ??= onPhoneBack(stopWriting, { escape: false, onPage: true })
+    else {
+        backDone?.()
+        backDone = null
+    }
+}
+
+/** Closes the keyboard. */
+export function stopWriting() {
+    if (field?.isConnected && document.activeElement === field) field.blur()
+    follow()
+}
+
+/** Follows the caret for as long as the phone layout shows. */
+export function followWriting() {
+    const onFocusin = () => {
+        if (ticking && offerFor(document.activeElement)) document.activeElement.blur()
+        else follow()
+    }
+    // The focus may only be on its way from the title to the text.
+    const onFocusout = () => setTimeout(follow)
+    // A box is ticked without the keyboard coming up, and with it staying up.
+    const onPointerdown = ({ target }) => {
+        clearTimeout(tickTimer)
+        ticking = !field && Boolean(target.closest?.(TICK_BOX))
+        if (ticking) tickTimer = setTimeout(() => (ticking = false), TICKING_MS)
+    }
+    document.addEventListener('focusin', onFocusin)
+    document.addEventListener('focusout', onFocusout)
+    document.addEventListener('pointerdown', onPointerdown, true)
+    follow()
+    return () => {
+        document.removeEventListener('focusin', onFocusin)
+        document.removeEventListener('focusout', onFocusout)
+        document.removeEventListener('pointerdown', onPointerdown, true)
+        clearTimeout(tickTimer)
+        ticking = false
+        field = null
+        writing.set(null)
+        backDone?.()
+        backDone = null
+    }
+}
+
+// ---- which page opens with the caret in it
+
+let madePageId = null
+
+/** The page just made on the phone, which opens ready to be written in. */
+export const writeFirstIn = (pageId) => (madePageId = pageId)
+
+/** Whether an editor takes the focus when its page opens. A phone would cover
+ *  half of a page opened for reading with its keyboard. */
+export function opensWithCaret(pageId) {
+    if (!get(phoneFrame)) return true
+    if (pageId !== madePageId) return false
+    madePageId = null
+    return true
+}
+
+// ---- the caret of a page that is loaded again in place
+
+const childIndex = (node) => Array.prototype.indexOf.call(node.parentNode.childNodes, node)
+
+/** Where the caret is under `content`, or null when nobody writes there. */
+export function noteCaret(content) {
+    const { focusNode, focusOffset } = window.getSelection()
+    if (!get(writing) || !field || !content?.contains(field) || !field.contains(focusNode)) return null
+    const path = []
+    for (let node = focusNode; node !== content; node = node.parentNode) path.unshift(childIndex(node))
+    return { path, offset: focusOffset }
+}
+
+export function returnCaret(content, { path, offset }) {
+    // Something else was opened or tapped meanwhile.
+    if (document.activeElement !== document.body) return
+    let node = content
+    for (const index of path) node = node.childNodes[Math.min(index, node.childNodes.length - 1)] ?? node
+    const element = node.nodeType === 1 ? node : node.parentElement
+    const text = element?.closest('[contenteditable]:not([contenteditable="false"])')
+    if (!text) return
+    text.focus({ preventScroll: true })
+    window.getSelection().collapse(node, Math.min(offset, node.nodeType === 1 ? node.childNodes.length : node.length))
+}
+
+// ---- what the tools share
+
+/** The caret or selection now, and a function that brings it back after a
+ *  dialog or the list of pages had the focus. */
+export function keepSelection(element) {
+    const selection = window.getSelection()
+    const range = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null
+    return () => {
+        element.focus({ preventScroll: true })
+        if (!range) return
+        selection.removeAllRanges()
+        selection.addRange(range)
+    }
+}
+
+const STAMPS = [
+    ['Date', 'DD-MMM-YY'],
+    ['Time', '(hh:mm A) '],
+    ['Date and time', 'DD-MMM-YY hh:mm A: '],
+]
+
+/** The tools for today's date and the time, as F11 and F12 insert them. */
+export const stampTools = (insert) =>
+    STAMPS.map(([label, pattern]) => ({ label, run: () => insert(format(new Date(), pattern)) }))
+
+/** Set while a page is picked in the list of pages instead of opened. */
+export const pagePick = writable(null)
+
+/** Resolves to the page picked, or null when the list was closed. */
+export const pickPage = () =>
+    new Promise((resolve) => {
+        pagePick.set((page) => {
+            pagePick.set(null)
+            resolve(page)
+        })
+    })

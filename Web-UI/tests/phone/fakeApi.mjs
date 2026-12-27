@@ -99,7 +99,7 @@ export async function serveNotebook(page, { open = null, theme = 'golden' } = {}
     if (path === '/pages/search') {
       const words = body.query.toLowerCase().split(/\s+/).filter(Boolean)
       const hits = pages.filter((made) => {
-        const text = body.searchContent ? `${made.name} ${made.content}` : made.name
+        const text = body.searchContent ? `${made.name} ${made.content ?? ''}` : made.name
         return words.every((word) => text.toLowerCase().includes(word))
       })
       const groupOf = (made) => pages.find((group) => group.id === made.parent_id)?.name ?? null
@@ -109,17 +109,17 @@ export async function serveNotebook(page, { open = null, theme = 'golden' } = {}
         section_name: sectionOf(made).name,
         notebook_name: made.notebook_id === 1 ? 'Home' : 'Allotment',
         parent_name: groupOf(made),
-        ...(body.searchContent && { snippet: made.content.replace(/<[^>]*>/g, '').replace(words[0], (word) => `<mark>${word}</mark>`) }),
+        ...(body.searchContent && { snippet: (made.content ?? '').replace(/<[^>]*>/g, '').replace(words[0], (word) => `<mark>${word}</mark>`) }),
       })))
     }
     if (path.startsWith('/page-group/')) return json(route, pages.filter((made) => made.parent_id === id).map(listed))
-    if (path.startsWith('/pages/content/')) return json(route, { content: found?.content ?? '', revision: 'one' })
-    if (path.startsWith('/pages/revision/')) return json(route, { revision: 'one' })
+    if (path.startsWith('/pages/content/')) return json(route, { content: found ? found.content : '', revision: found?.revision ?? 'one' })
+    if (path.startsWith('/pages/revision/')) return json(route, { revision: found?.revision ?? 'one' })
     if (path.startsWith('/pages/info/')) return json(route, listed(found))
     if (path.startsWith('/page-uploads/')) return json(route, [])
     if (path.startsWith('/page-history/')) return json(route, [{ id: 7, page_id: id, pinned: 0, created_at: '2026-01-06 09:30:00' }])
     if (path === '/pages' && method === 'POST') {
-      const made = add(900 + pages.length, body.sectionId, body.pageName, { type: body.pageType, parent_id: body.pageParentId, content: '' })
+      const made = add(900 + pages.length, body.sectionId, body.pageName, { type: body.pageType, parent_id: body.pageParentId, content: null })
       return json(route, { insertedRowId: made.id, createdAt: made.created_at })
     }
     if (path.startsWith('/duplicate-page/')) {

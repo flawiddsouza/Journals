@@ -1,5 +1,7 @@
 <script>
 import { saveComing, tellSaveFailed } from '../../helpers/pageRevisions.js'
+import { phoneFrame } from '../../helpers/phoneFrame.js'
+import { opensWithCaret } from '../../helpers/phoneWriting.js'
 export let pageId = null
 export let viewOnly = false
 export let pageContentOverride = undefined
@@ -209,7 +211,10 @@ function pageContainerMounted(element) {
             pageContainer.addEventListener('keydown', handlePageLinkKeydown, true)
             loaded = true
             editor.on('block changed', () => (isChangeUntold = true))
+            if (!opensWithCaret(pageId)) return
             editor.focus(true)
+            // Only a page just made gets here on a phone, and it shows from its title.
+            if ($phoneFrame) return
             const scrollContainer = document.querySelector('main.journal-page')
             scrollContainer.scrollTop = scrollContainer.scrollHeight
         },

@@ -13,7 +13,7 @@ function deferred() {
 }
 
 let windowStub, documentStub, focused
-let watchForOutsideChanges, CHECK_EVERY_MS, QUIET_MS
+let holdOutsideChanges, watchForOutsideChanges, CHECK_EVERY_MS, QUIET_MS
 let stops = []
 
 const fire = (target, type, extra = {}) => {
@@ -40,7 +40,7 @@ beforeEach(async () => {
     })
     vi.stubGlobal('window', windowStub)
     vi.stubGlobal('document', documentStub)
-    ;({ watchForOutsideChanges, CHECK_EVERY_MS, QUIET_MS } = await import('./outsideChanges.js'))
+    ;({ holdOutsideChanges, watchForOutsideChanges, CHECK_EVERY_MS, QUIET_MS } = await import('./outsideChanges.js'))
 })
 
 afterEach(() => {
@@ -107,6 +107,23 @@ describe('loading a page saved somewhere else', () => {
         await vi.advanceTimersByTimeAsync(0)
         expect(reload).not.toHaveBeenCalled()
         // Once they stop, it asks again rather than waiting a full round.
+        await vi.advanceTimersByTimeAsync(QUIET_MS)
+        expect(reload).toHaveBeenCalledTimes(1)
+    })
+
+    it('waits while a form for the text is open, also one opened while it was asking', async () => {
+        const answer = deferred()
+        changedElsewhere.mockReturnValueOnce(answer.promise).mockResolvedValue(true)
+        const reload = vi.fn()
+        watch(reload)
+        await vi.advanceTimersByTimeAsync(CHECK_EVERY_MS)
+        const release = holdOutsideChanges()
+        answer.resolve(true)
+        await vi.advanceTimersByTimeAsync(CHECK_EVERY_MS * 2)
+        expect(reload).not.toHaveBeenCalled()
+        release()
+        await vi.advanceTimersByTimeAsync(QUIET_MS - 1)
+        expect(reload).not.toHaveBeenCalled()
         await vi.advanceTimersByTimeAsync(QUIET_MS)
         expect(reload).toHaveBeenCalledTimes(1)
     })

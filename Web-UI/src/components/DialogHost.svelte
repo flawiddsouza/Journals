@@ -25,7 +25,7 @@ async function show(dialog) {
         // Back to where the person was: an editor keeps its caret that way.
         const back = focusedBefore
         focusedBefore = null
-        if (back && back.isConnected && typeof back.focus === 'function') back.focus()
+        if (back && back.isConnected && typeof back.focus === 'function') back.focus({ preventScroll: get(phoneFrame) })
         return
     }
     value = dialog.kind === 'prompt' ? dialog.defaultValue : ''

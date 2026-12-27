@@ -102,12 +102,26 @@ html.phone-frame:not(#_) .rb-meta {
     overflow-wrap: anywhere;
 }
 
-/* Written pages: the whole page scrolls, title and all. */
-html.phone-frame:not(#_) main.journal-page:is(.PageType-FlatPage, .PageType-FlatPageV2) {
-    display: block !important;
+/* Written pages: the whole page scrolls, title and all. The text fills a page
+   it is too short for, so that a tap under it starts writing. */
+html.phone-frame:not(#_) main.journal-page:is(.PageType-FlatPage, .PageType-FlatPageV2, .PageType-TaskList) {
+    display: flex !important;
+    flex-direction: column;
 }
 
-html.phone-frame:not(#_) :is(.PageType-FlatPage, .PageType-FlatPageV2) > .journal-page-entries {
+html.phone-frame:not(#_) :is(.PageType-FlatPage, .PageType-FlatPageV2) > .journal-page-entries,
+html.phone-frame:not(#_) .PageType-FlatPageV2 .page-container.page-container {
+    display: flex;
+    flex-direction: column;
+}
+
+html.phone-frame:not(#_) :is(.PageType-FlatPage, .PageType-FlatPageV2) > .journal-page-entries,
+html.phone-frame:not(#_) :is(.PageType-FlatPage, .PageType-FlatPageV2) .page-container.page-container,
+html.phone-frame:not(#_) .PageType-FlatPageV2 .page-container.page-container > .ProseMirror {
+    flex: 1 0 auto;
+}
+
+html.phone-frame:not(#_) :is(.PageType-FlatPage, .PageType-FlatPageV2, .PageType-TaskList) > .journal-page-entries {
     margin-top: 14px;
     overflow: visible;
 }
@@ -120,12 +134,39 @@ html.phone-frame:not(#_) :is(.PageType-FlatPage, .PageType-FlatPageV2) .page-con
     line-height: 1.5;
 }
 
-html.phone-frame:not(#_) .PageType-FlatPageV2 .page-container.page-container > .ProseMirror {
+html.phone-frame:not(#_) .PageType-FlatPageV2 .page-container.page-container.editing {
     padding-bottom: 0;
+}
+
+html.phone-frame:not(#_) .PageType-FlatPageV2 .page-container.page-container > .ProseMirror {
+    padding-bottom: 24vh;
 }
 
 html.phone-frame:not(#_) .PageType-FlatPage .page-container.page-container::after {
     height: 0;
+}
+
+/* A table's buttons in three rows, all in reach, and only while it is written in. */
+html.phone-frame:not(#_) .flat-table-menu {
+    grid-template-areas:
+        'row-before row-after delete-row delete-table done'
+        'column-before column-after delete-column auto-widths done'
+        'align-left align-center align-right no-wrap done';
+    left: 0.4em;
+    max-width: 480px;
+    margin-left: auto;
+}
+
+html.phone-frame:not(#_) .flat-table-menu > button {
+    min-height: 40px;
+}
+
+html.phone-frame:not(#_) .flat-table-menu > :not(.table-controls-done, .align-left, .align-center, .align-right, .no-wrap) {
+    border-bottom: 1px solid var(--border-table);
+}
+
+html.phone-frame:not(#_) .page-container:not(:focus-within) > .flat-table-controls {
+    display: none;
 }
 
 /* A page group and Favorites: their pages' tabs on top, the open page below. */
@@ -325,6 +366,17 @@ html.phone-frame:not(#_) .dialog-background {
 
 html.phone-frame:not(#_) .modal-container {
     z-index: 21;
+}
+
+/* In the middle of what the keyboard leaves free. */
+html.phone-frame:not(#_) :is(.modal-container, .app-dialog-container) {
+    top: var(--phone-top);
+    bottom: auto;
+    height: var(--phone-height);
+}
+
+html.phone-frame:not(#_) :is(.modal-container dialog, .app-dialog) {
+    max-height: calc(var(--phone-height) - 24px);
 }
 
 .phone-bar button,
@@ -1009,4 +1061,263 @@ html.phone-frame:not(#_) .modal-container {
     color: var(--color-danger);
     font-size: 15px;
     line-height: 20px;
+}
+
+/* ── WRITING ── */
+.phone-bar.writing {
+    position: relative;
+    z-index: 3;
+    padding: 0 6px 0 2px;
+}
+
+.phone-bar.writing > button {
+    flex: 0 1 44px;
+    min-width: 0;
+    font-size: 19px;
+}
+
+.phone-bar.writing > .bold {
+    font-weight: 700;
+}
+
+.phone-bar.writing > .word {
+    flex: none;
+    width: auto;
+    padding: 0 10px;
+    font-size: 15px;
+}
+
+.phone-bar.writing > .done {
+    flex: none;
+    width: auto;
+    height: 42px;
+    margin-left: auto;
+    padding: 0 16px;
+    background: var(--color-pa-btn);
+    color: #fff;
+    font-size: 15px;
+}
+
+.phone-bar .hint {
+    padding-left: 14px;
+    font-size: 14px;
+    color: var(--quiet);
+}
+
+.phone-bar .insert-more.menu {
+    position: absolute;
+    right: 78px;
+    bottom: calc(100% + 6px);
+    width: 190px;
+    max-height: calc(var(--phone-height) - 58px - 12px);
+    overflow-y: auto;
+    border-radius: 10px;
+    background: var(--bg-section-active);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+}
+
+.phone-bar .insert-more.menu button {
+    display: block;
+    width: 100%;
+    height: auto;
+    min-height: 46px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    color: var(--color-section);
+    font-size: 15px;
+    text-align: left;
+}
+
+.phone-bar .insert-more.menu button:last-child {
+    border-bottom: 0;
+}
+
+@media (max-width: 400px) {
+    .phone-bar.writing > button {
+        flex-basis: 39px;
+    }
+
+    .phone-bar.writing > .done {
+        padding: 0 11px;
+    }
+}
+
+.phone-layer .picking {
+    flex: none;
+    margin: 0;
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-topbar);
+    font-size: 14px;
+}
+
+/* The form for a file or image, at the size of a finger. */
+html.phone-frame:not(#_) .insert-file {
+    width: calc(100vw - 32px - 30px);
+    max-width: 360px;
+}
+
+html.phone-frame:not(#_) .insert-file h2 {
+    margin: 4px 0;
+}
+
+html.phone-frame:not(#_) .insert-file > a {
+    display: inline-block;
+    padding: 12px 4px;
+}
+
+html.phone-frame:not(#_) .insert-file > label {
+    margin-top: 8px;
+}
+
+html.phone-frame:not(#_) .insert-file > div {
+    width: auto !important;
+}
+
+html.phone-frame:not(#_) .insert-file .input {
+    box-sizing: border-box;
+    height: 44px;
+    margin-top: 4px;
+}
+
+html.phone-frame:not(#_) .insert-file input[type='file'] {
+    height: 44px;
+    margin-top: 4px;
+    outline: 0;
+    font: inherit;
+}
+
+html.phone-frame:not(#_) .insert-file ::file-selector-button {
+    height: 44px;
+    margin-right: 10px;
+    padding: 0 14px;
+    border: 1px solid var(--border-select);
+    border-radius: 5px;
+    background: none;
+    color: inherit;
+    font: inherit;
+}
+
+html.phone-frame:not(#_) .insert-file input[type='checkbox'] {
+    width: 20px;
+    height: 20px;
+    margin: 12px 10px 12px 0;
+    accent-color: var(--color-pa-btn);
+}
+
+html.phone-frame:not(#_) .insert-file > button {
+    height: 44px;
+    border: 0;
+    border-radius: 5px;
+    background: var(--color-pa-btn);
+    color: #fff;
+    font: inherit;
+}
+
+/* A task list: calm rows, with the tick box as the whole left edge. */
+html.phone-frame:not(#_) .task-list {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: 0;
+    padding-bottom: 24vh;
+}
+
+html.phone-frame:not(#_) .PageType-TaskList > .journal-page-entries {
+    margin-top: 8px;
+}
+
+html.phone-frame:not(#_) .task-list-toolbar {
+    display: contents;
+}
+
+html.phone-frame:not(#_) .task-list-count {
+    margin-bottom: 14px;
+    color: var(--quiet);
+    font-size: 14px;
+    font-weight: 400;
+}
+
+html.phone-frame:not(#_) :is(.task-list-tip, .task-list-actions > .duplicate) {
+    display: none;
+}
+
+html.phone-frame:not(#_) .task-list-actions {
+    order: 1;
+    margin: 2px 0 0;
+}
+
+html.phone-frame:not(#_) .task-list-actions > .task-action {
+    min-height: 48px;
+    padding: 0 12px 0 0;
+    border: 0;
+    background: none;
+    font-size: 16px;
+    font-weight: 400;
+}
+
+html.phone-frame:not(#_) .task-list-editor {
+    overflow: visible;
+}
+
+html.phone-frame:not(#_) .task-list-editor .ProseMirror {
+    min-height: 0;
+    padding: 0;
+}
+
+html.phone-frame:not(#_) .task-list-editor .task-list-item {
+    grid-template-columns: 44px minmax(0, 1fr);
+    margin: 0;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+}
+
+html.phone-frame:not(#_) .task-list-editor .task-list-item > label {
+    width: 44px;
+    height: 47px;
+    place-items: center start;
+}
+
+html.phone-frame:not(#_) .task-list-editor .task-list-item > label > span {
+    display: none;
+}
+
+html.phone-frame:not(#_) .task-list-editor .task-list-item > label input {
+    appearance: none;
+    width: 24px;
+    height: 24px;
+    margin: 0 0 0 2px;
+    transform: none;
+    border: 1.5px solid var(--line-strong);
+    border-radius: 50%;
+    background: var(--bg-center);
+}
+
+html.phone-frame:not(#_) .task-list-editor .task-list-item > label input:checked {
+    border-color: var(--color-pa-btn);
+    background: var(--color-pa-btn)
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E")
+        center / 20px no-repeat;
+}
+
+html.phone-frame:not(#_) .task-list-editor .task-list-item > div > p {
+    min-height: 24px;
+    padding: 11px 0;
+    line-height: 24px;
+    border-bottom: 1px solid var(--line);
+}
+
+html.phone-frame:not(#_) .task-list-editor .task-list-item[data-checked='true'] > div > p {
+    color: var(--quiet);
+    text-decoration-color: color-mix(in srgb, var(--quiet) 60%, transparent);
+}
+
+html.phone-frame:not(#_) .task-list-items .task-list-items {
+    padding-left: 0;
+}
+
+html.phone-frame:not(#_) .task-list-items .task-list-items::before {
+    display: none;
 }

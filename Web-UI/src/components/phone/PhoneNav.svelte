@@ -2,10 +2,11 @@
 // The phone's way around: one bar at the bottom with the open page, search and
 // ⋯, and the sheets they open. The list of pages browses the sections without
 // touching the open page.
-import { onDestroy, tick } from 'svelte'
+import { onDestroy, onMount, tick } from 'svelte'
 import Icon from './Icon.svelte'
 import PageRow from './PageRow.svelte'
 import PhoneSheet from './PhoneSheet.svelte'
+import WritingBar from './WritingBar.svelte'
 import PageContextMenu from '../PageContextMenu.svelte'
 import AddPageModal from '../Modals/AddPageModal.svelte'
 import { hold } from '../../actions/hold.js'
@@ -15,6 +16,7 @@ import { closeEverything, noticeOpening, onPhoneBack } from '../../helpers/phone
 import { askUncrossed } from '../../helpers/pageListAnswers.js'
 import { isUnlocked, keepUnlocked } from '../../helpers/unlockedPages.js'
 import { itemMenu, pageMenus } from '../../helpers/phoneFrame.js'
+import { followWriting, pagePick, writing } from '../../helpers/phoneWriting.js'
 import { rankResults, searchWords, snippetParts, toResult } from '../../helpers/pageSearch.js'
 import { eventStore, role } from '../../stores.js'
 
@@ -59,6 +61,8 @@ $: sectionPath = [openNotebook?.name, openSection.name].filter(Boolean).join(' �
 $: openPageName = pages.find((page) => samePage(page, activePage))?.name ?? activePage?.name
 $: openName = showRecycleBin ? 'Recycle Bin' : (openPageName ?? openSection.name ?? 'Your pages')
 $: openPath = showRecycleBin ? '' : activePage?.name === undefined ? (openNotebook?.name ?? '') : sectionPath
+
+onMount(followWriting)
 
 // ---- the list of pages: one section at a time, or the notebooks
 
@@ -140,6 +144,20 @@ function openPages() {
 function closePages() {
     pagesOpen = false
     stopSearch()
+    $pagePick?.(null)
+}
+
+// For a link to a page, from the bar of the page being written. The list then
+// has only pages to pick. Not a `$:` statement: Svelte would not work out the
+// section on screen again after it.
+onDestroy(pagePick.subscribe((picking) => picking && openPages()))
+onDestroy(() => $pagePick?.(null))
+
+function pick(page) {
+    const picked = $pagePick
+    pagePick.set(null)
+    closePages()
+    picked(page)
 }
 
 function toNotebooks() {
@@ -159,6 +177,7 @@ function toSection(section) {
 let asked = null
 
 async function open(page) {
+    if ($pagePick) return pick(page)
     const sectionPages = page.section_id === listSectionId ? known : null
     // Closed first when the page is at hand, so the tap answers at once.
     const isAtHand = page.section_id === activeSection.id
@@ -413,6 +432,9 @@ onDestroy(() => itemMenu.set(null))
 onDestroy(() => clearTimeout(searchTimer))
 </script>
 
+{#if $writing}
+    <WritingBar {...$writing} />
+{:else}
 <nav class="phone-bar">
     <button type="button" class="where" aria-label="Your pages. Open: {openName}" on:click={openPages}>
         <Icon name="menu" size={20} />
@@ -421,9 +443,13 @@ onDestroy(() => clearTimeout(searchTimer))
     <button type="button" aria-label="Search" on:click={openSearch}><Icon name="search" /></button>
     <button type="button" aria-label="Page actions" disabled={!menu} on:click={openMenu}><Icon name="more" /></button>
 </nav>
+{/if}
 
 {#if pagesOpen}
     <PhoneSheet label="Your pages" full onClose={closePages}>
+        {#if $pagePick}
+            <p class="picking">Tap the page to link to.</p>
+        {/if}
         {#key listSectionId}
             <div class="screen {slide}" class:filtering>
                 <header class="title">
@@ -432,10 +458,12 @@ onDestroy(() => clearTimeout(searchTimer))
                             <h2>{listSection.name}</h2>
                             <small>{notebookOf(listSection)?.name ?? ''}</small>
                         </div>
-                        <button type="button" aria-label="Section actions" on:click={sectionMenu(listSection)}
-                            ><Icon name="more" /></button
-                        >
-                    {:else if filtering}
+                        {#if !$pagePick}
+                            <button type="button" aria-label="Section actions" on:click={sectionMenu(listSection)}
+                                ><Icon name="more" /></button
+                            >
+                        {/if}
+                    {:else if filtering || $pagePick}
                         <div><h2>All pages</h2></div>
                     {:else}
                         <label>
@@ -469,7 +497,7 @@ onDestroy(() => clearTimeout(searchTimer))
                                 page={result}
                                 path={placeOf(result)}
                                 here={samePage(result, activePage)}
-                                onHold={listedPageMenu(result)}
+                                onHold={$pagePick ? null : listedPageMenu(result)}
                                 on:click={() => open(result)}
                             >
                                 {#if snippet}
@@ -502,7 +530,7 @@ onDestroy(() => clearTimeout(searchTimer))
                         {:else if !known}
                             <p class="none late">Loading…</p>
                         {:else}
-                            {#if listed.length}
+                            {#if listed.length && !$pagePick}
                                 <button
                                     type="button"
                                     class="act"
@@ -514,16 +542,20 @@ onDestroy(() => clearTimeout(searchTimer))
                                 <PageRow
                                     {page}
                                     here={samePage(page, activePage)}
-                                    onHold={listedPageMenu(page)}
+                                    onHold={$pagePick ? null : listedPageMenu(page)}
                                     on:click={() => open(page)}
                                 />
                             {/each}
-                            <button
-                                type="button"
-                                class="act"
-                                on:click={() => (newPage = { section: listSection, first: false })}
-                                ><Icon name="plus" size={20} />Add Page</button
-                            >
+                            {#if !$pagePick}
+                                <button
+                                    type="button"
+                                    class="act"
+                                    on:click={() => (newPage = { section: listSection, first: false })}
+                                    ><Icon name="plus" size={20} />Add Page</button
+                                >
+                            {:else if !listed.length}
+                                <p class="none">No pages in this section.</p>
+                            {/if}
                         {/if}
                     </div>
                 {:else}
@@ -537,18 +569,20 @@ onDestroy(() => clearTimeout(searchTimer))
                                 <button
                                     type="button"
                                     aria-expanded={Boolean(notebook.expanded)}
-                                    use:hold={notebookMenu(notebook)}
+                                    use:hold={$pagePick ? null : notebookMenu(notebook)}
                                     on:click={() => toggleNotebookExpanded(notebook)}
                                 >
                                     <Icon name={notebook.expanded ? 'down' : 'next'} size={18} />
                                     <span>{notebook.name}</span>
                                 </button>
-                                <button
-                                    type="button"
-                                    class="dots"
-                                    aria-label="{notebook.name} actions"
-                                    on:click={notebookMenu(notebook)}><Icon name="more" size={20} /></button
-                                >
+                                {#if !$pagePick}
+                                    <button
+                                        type="button"
+                                        class="dots"
+                                        aria-label="{notebook.name} actions"
+                                        on:click={notebookMenu(notebook)}><Icon name="more" size={20} /></button
+                                    >
+                                {/if}
                             </div>
                             {#if notebook.expanded}
                                 {#each notebook.sections as section (section.id)}
@@ -556,50 +590,52 @@ onDestroy(() => clearTimeout(searchTimer))
                                         type="button"
                                         class="s"
                                         class:here={section.id === activeSection.id}
-                                        use:hold={sectionMenu(section)}
+                                        use:hold={$pagePick ? null : sectionMenu(section)}
                                         on:click={() => toSection(section)}>{section.name}</button
                                     >
                                 {/each}
                             {/if}
                         {/each}
-                        {#if !notebooksFailed}
-                            <button type="button" class="act" on:click={() => arrived(addNotebook())}
-                                ><Icon name="plus" size={20} />Add Notebook</button
-                            >
-                        {/if}
-                        <div class="rows below">
-                            <button
-                                type="button"
-                                on:click={() => {
-                                    openRecycleBin()
-                                    closePages()
-                                }}>Recycle Bin</button
-                            >
-                            {#each appActions as { text, run }}
-                                <button type="button" on:click={run}>{text}</button>
-                            {/each}
-                            <h3>Profile</h3>
-                            <button type="button" on:click={manageProfiles}>Manage Profiles</button>
-                            <h3>Account</h3>
-                            {#if $role === 'admin'}
-                                <a href="#admin">Admin Panel</a>
-                            {/if}
-                            {#each accountActions as { text, run }}
-                                <button type="button" on:click={run}>{text}</button>
-                            {/each}
-                            <label>
-                                <span>Theme</span>
-                                <select
-                                    class="input"
-                                    value={theme}
-                                    on:change={(event) => setTheme(event.target.value)}
+                        {#if !$pagePick}
+                            {#if !notebooksFailed}
+                                <button type="button" class="act" on:click={() => arrived(addNotebook())}
+                                    ><Icon name="plus" size={20} />Add Notebook</button
                                 >
-                                    {#each THEMES as name}
-                                        <option value={name}>{name[0].toUpperCase() + name.slice(1)}</option>
-                                    {/each}
-                                </select>
-                            </label>
-                        </div>
+                            {/if}
+                            <div class="rows below">
+                                <button
+                                    type="button"
+                                    on:click={() => {
+                                        openRecycleBin()
+                                        closePages()
+                                    }}>Recycle Bin</button
+                                >
+                                {#each appActions as { text, run }}
+                                    <button type="button" on:click={run}>{text}</button>
+                                {/each}
+                                <h3>Profile</h3>
+                                <button type="button" on:click={manageProfiles}>Manage Profiles</button>
+                                <h3>Account</h3>
+                                {#if $role === 'admin'}
+                                    <a href="#admin">Admin Panel</a>
+                                {/if}
+                                {#each accountActions as { text, run }}
+                                    <button type="button" on:click={run}>{text}</button>
+                                {/each}
+                                <label>
+                                    <span>Theme</span>
+                                    <select
+                                        class="input"
+                                        value={theme}
+                                        on:change={(event) => setTheme(event.target.value)}
+                                    >
+                                        {#each THEMES as name}
+                                            <option value={name}>{name[0].toUpperCase() + name.slice(1)}</option>
+                                        {/each}
+                                    </select>
+                                </label>
+                            </div>
+                        {/if}
                     </div>
                 {/if}
             </div>

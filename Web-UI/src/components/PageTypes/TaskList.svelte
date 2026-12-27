@@ -8,6 +8,7 @@ import { Fragment, Node, Slice } from '@tiptap/pm/model'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import fetchPlus from '../../helpers/fetchPlus.js'
 import { saveSoon } from '../../helpers/pageLeaving.js'
+import { opensWithCaret, writingTools } from '../../helpers/phoneWriting.js'
 import {
     countTaskItems,
     createEmptyTaskListDocument,
@@ -492,6 +493,17 @@ function handleTaskListKeydown(event) {
     }
 }
 
+const inText = (command) => () => command(editor.chain().focus()).run()
+// The bar on a phone.
+const phoneTools = {
+    tools: [
+        { label: 'Undo', icon: 'undo', run: inText((chain) => chain.undo()) },
+        { label: 'Move out', icon: 'outdent', run: inText((chain) => chain.liftListItem('taskItem')) },
+        { label: 'Move under the task above', icon: 'indent', run: inText((chain) => chain.sinkListItem('taskItem')) },
+        { label: 'Duplicate', word: 'Duplicate', run: duplicateSelectedTasks },
+    ],
+}
+
 function mountEditor(element) {
     element.addEventListener('keydown', handleTaskListKeydown, true)
     editor = new Editor({
@@ -499,7 +511,7 @@ function mountEditor(element) {
         extensions,
         content: pageContent,
         editable: !viewOnly && pageContentOverride === undefined,
-        autofocus: !viewOnly ? 'end' : false,
+        autofocus: !viewOnly && opensWithCaret(pageId) ? 'end' : false,
         onUpdate({ editor: editor_updated }) {
             const pageContentNow = editor_updated.getJSON()
             // Opening a list tells of an update too, with nothing changed.
@@ -612,7 +624,7 @@ function addTask() {
                 <div class="task-list-actions">
                     <button
                         type="button"
-                        class="task-action"
+                        class="task-action duplicate"
                         title="Duplicate selected tasks (Ctrl/Cmd+Shift+D)"
                         on:click={duplicateSelectedTasks}>Duplicate</button
                     >
@@ -626,7 +638,7 @@ function addTask() {
                 </div>
             {/if}
         </div>
-        <div class="task-list-editor" use:mountEditor spellcheck="false"></div>
+        <div class="task-list-editor" use:mountEditor use:writingTools={phoneTools} spellcheck="false"></div>
     </section>
 {/if}
 

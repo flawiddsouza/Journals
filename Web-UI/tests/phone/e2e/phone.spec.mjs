@@ -9,6 +9,7 @@ const bar = (page) => page.locator('.phone-bar')
 const openName = (page) => bar(page).locator('.where strong')
 const list = (page) => page.getByRole('dialog', { name: 'Your pages' })
 const row = (page, name) => list(page).locator('.page-row').filter({ has: page.locator('.name').getByText(name, { exact: true }) })
+const done = (page) => bar(page).getByRole('button', { name: 'Done' })
 const names = (page) => list(page).locator('.page-row .name')
 const searchField = (page) => list(page).getByRole('searchbox', { name: 'Search' })
 
@@ -770,6 +771,7 @@ test.describe('phone, what a person does next', () => {
     await page.locator('h1.journal-page-title').tap()
     await page.keyboard.press('End')
     await page.keyboard.type(' two')
+    await done(page).tap()
     await expect(openName(page)).toHaveText('Shopping list two')
   })
 })
@@ -798,6 +800,7 @@ test.describe('phone, on a slow connection while the person goes on', () => {
     await page.locator('h1.journal-page-title').tap()
     await page.keyboard.press('End')
     await page.keyboard.type(' two')
+    await done(page).tap()
     const listed = page.waitForResponse(/\/pages\/11$/)
     await openList(page)
     await listed
@@ -1055,6 +1058,8 @@ test('a wide window keeps the sidebars, and a narrow one swaps them for the bar'
   await page.setViewportSize({ width: 390, height: 800 })
   await expect(bar(page)).toBeVisible()
   await expect(page.locator('.journal-left-sidebar')).toHaveCount(0)
+  // The wide layout opens a page with the caret in it.
+  await done(page).click()
   await expect(openName(page)).toHaveText('Shopping list')
   await page.setViewportSize({ width: 1200, height: 800 })
   await expect(page.locator('.journal-left-sidebar')).toBeVisible()

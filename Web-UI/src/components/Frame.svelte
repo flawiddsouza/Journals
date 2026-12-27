@@ -14,6 +14,7 @@ import { tellSaveFailed } from '../helpers/pageRevisions.js'
 import { followTopLine } from '../helpers/keepTopLine.js'
 import { keepUnlocked } from '../helpers/unlockedPages.js'
 import { phoneFrame } from '../helpers/phoneFrame.js'
+import { stopWriting } from '../helpers/phoneWriting.js'
 import { followPhoneViewport } from '../helpers/phoneViewport.js'
 import PhoneNav from './phone/PhoneNav.svelte'
 import './phone/phone.css'
@@ -62,7 +63,7 @@ function layOutFor(phone) {
     // The height the phone layout uses is there before the layout and goes after
     // it. Without it nothing scrolls for a moment, and tables and boards go back
     // to the top.
-    if (phone) stopFollowingViewport = followPhoneViewport(topLine.keep)
+    if (phone) stopFollowingViewport = followPhoneViewport(topLine.keep, stopWriting)
     document.documentElement.classList.toggle('phone-frame', phone)
     if (phone) return
     stopFollowingViewport?.()

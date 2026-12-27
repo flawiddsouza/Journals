@@ -8,6 +8,8 @@
 // skips over an entry that was added to without a tap, and would leave the app.
 
 const open = []
+// Without writing in the page, which has its own step of Back but covers nothing.
+const onTop = () => open.filter((entry) => !entry.onPage)
 // How many of our entries are on top of the page's. Not 0 after a reload with
 // something open.
 let depth = globalThis.history?.state?.phoneDepth ?? 0
@@ -40,7 +42,7 @@ function addEntries() {
 // so this waits until both have happened.
 function settle() {
     setTimeout(() => {
-        if (!open.length) {
+        if (!onTop().length) {
             onceClosed?.()
             onceClosed = null
         }
@@ -70,11 +72,12 @@ function onKeyup(event) {
 }
 
 /** Call when something opens on top of the page. `close` is what Back does,
- *  and Escape too unless it has an answer to Escape of its own.
+ *  and Escape too unless it has an answer to Escape of its own. `onPage` is for
+ *  what goes on in the page itself: only Back closes it.
  *  Returns the function to call once it has closed. */
-export function onPhoneBack(close, { escape = true } = {}) {
+export function onPhoneBack(close, { escape = true, onPage = false } = {}) {
     listen()
-    const entry = { close, escape }
+    const entry = { close, escape, onPage }
     open.push(entry)
     addEntries()
     // Entries left from before a reload can be more than are needed.
@@ -96,18 +99,18 @@ export function replaceAddress(url) {
 
 /** Closes everything, the newest first. */
 export function closeEverything() {
-    ;[...open].reverse().forEach((entry) => entry.close())
+    onTop().reverse().forEach((entry) => entry.close())
 }
 
 /** Returns what tells whether anything has opened since now, such as a menu or a
  *  form. What was open before may have closed. */
 export function noticeOpening() {
     const before = new Set(open)
-    return () => open.some((entry) => !before.has(entry))
+    return () => onTop().some((entry) => !before.has(entry))
 }
 
 /** Calls `run` once nothing is open, at once when nothing is. */
 export function whenAllClosed(run) {
-    if (open.length) onceClosed = run
+    if (onTop().length) onceClosed = run
     else run()
 }

@@ -27,6 +27,7 @@ import defaultKeydownHandlerForContentEditableArea from '../helpers/defaultKeydo
 import { isReturning, keepScrollPlace, returnToPlaces, scrollPlaces, watchForOutsideChanges } from '../helpers/outsideChanges.js'
 import { whenPageLoaded } from '../helpers/pageRevisions.js'
 import { phoneFrame } from '../helpers/phoneFrame.js'
+import { noteCaret, returnCaret } from '../helpers/phoneWriting.js'
 
 export let notebooks = []
 export let activePage = null
@@ -73,7 +74,9 @@ function watchPage(pageId) {
     watchedPageId = pageId
     if (pageId === null || pageId === undefined) return
     stopWatching = watchForOutsideChanges(pageId, () => {
-        keepScrollPlace(pageElement, entriesElement, whenPageLoaded(pageId))
+        const caret = $phoneFrame && noteCaret(entriesElement)
+        const kept = keepScrollPlace(pageElement, entriesElement, whenPageLoaded(pageId))
+        if (caret) kept.then(() => pageElement?.isConnected && returnCaret(entriesElement, caret))
         contentKey++
     })
 }

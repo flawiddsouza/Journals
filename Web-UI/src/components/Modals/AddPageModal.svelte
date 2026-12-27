@@ -4,6 +4,7 @@ import fetchPlus from '../../helpers/fetchPlus.js'
 import { eventStore } from '../../stores.js'
 import { showAlert } from '../../helpers/dialogs.js'
 import { phoneFrame } from '../../helpers/phoneFrame.js'
+import { writeFirstIn } from '../../helpers/phoneWriting.js'
 import Modal from '../Modal.svelte'
 import Icon, { pageTypeIcon } from '../phone/Icon.svelte'
 import PhoneSheet from '../phone/PhoneSheet.svelte'
@@ -193,6 +194,8 @@ async function handleAddPage() {
         failed = true
         return
     }
+
+    if ($phoneFrame && !closed) writeFirstIn(response.insertedRowId)
 
     let pageObj = {
         id: response.insertedRowId,

@@ -1,6 +1,8 @@
 <script>
-import { showConfirm } from '../../helpers/dialogs.js'
+import { showConfirm, showPrompt } from '../../helpers/dialogs.js'
 import { tellSaveFailed } from '../../helpers/pageRevisions.js'
+import { phoneFrame } from '../../helpers/phoneFrame.js'
+import { keepSelection, opensWithCaret, pickPage, stampTools, writingTools } from '../../helpers/phoneWriting.js'
 export let pageId = null
 export let viewOnly = false
 export let pageContentOverride = undefined
@@ -26,7 +28,7 @@ function fetchPage(pageId) {
         fetchPlus.get(`/pages/content/${pageId}`).then((response) => {
             pageContent = response.content
             loaded = true
-            if (!viewOnly) {
+            if (!viewOnly && opensWithCaret(pageId)) {
                 tick().then(() => {
                     pageContainer.focus()
                     document.execCommand('selectAll', false, null)
@@ -71,6 +73,92 @@ import defaultKeydownHandlerForContentEditableArea from '../../helpers/defaultKe
 
 let lastKeyWasBracket = false
 
+function insertFile() {
+    saveCursorPosition()
+    insertFileModalLinkLabel = window.getSelection().toString()
+    showInsertFileModal = true
+}
+
+const indent = () => document.execCommand('insertHTML', false, '&nbsp;&nbsp;&nbsp;&nbsp;')
+
+const isInline = (node) => node.nodeType !== 1 || getComputedStyle(node).display.startsWith('inline')
+
+// Whether the selection is in words outside any block, as the first line of a
+// new page is, with a block below them.
+function isInBareLine() {
+    const nodes = [...pageContainer.childNodes]
+    const indexOf = (node, offset) =>
+        node === pageContainer ? offset - 1 : nodes.findIndex((each) => each.contains(node))
+    const range = window.getSelection().getRangeAt(0)
+    const first = indexOf(range.startContainer, range.startOffset)
+    const last = indexOf(range.endContainer, range.endOffset)
+    return first >= 0 && nodes.findIndex((node, index) => index >= first && !isInline(node)) > last
+}
+
+// The bar on a phone. Everything goes through execCommand, so that its Undo
+// takes back each step.
+function addLink(command, value) {
+    // Behind a link at the end of such a line, Chrome types into the line below.
+    if (isInBareLine()) document.execCommand('formatBlock', false, 'div')
+    const linksBefore = new Set(pageContainer.querySelectorAll('a'))
+    document.execCommand(command, false, value)
+    const links = [...pageContainer.querySelectorAll('a')].filter((link) => !linksBefore.has(link))
+    if (!links.length) return
+    for (const link of links) {
+        link.target = '_blank'
+        // Only now, as Chrome puts a link that can't be edited on a line of its own.
+        link.contentEditable = 'false'
+    }
+    const range = document.createRange()
+    range.setStartAfter(links.at(-1))
+    const selection = window.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    pageContainer.dispatchEvent(new Event('input'))
+}
+
+function addNewLink(address, label, pageId = null) {
+    const a = document.createElement('a')
+    if (pageId !== null) {
+        a.dataset.pageId = pageId
+        a.className = 'page-link'
+    }
+    a.href = address
+    a.textContent = label
+    addLink('insertHTML', a.outerHTML)
+}
+
+async function insertWebLink() {
+    const isTextSelected = window.getSelection().toString() !== ''
+    const returnToText = keepSelection(pageContainer)
+    const address = await showPrompt('Enter link')
+    returnToText()
+    if (!address) return
+    if (isTextSelected) addLink('createLink', address)
+    else addNewLink(address, address)
+}
+
+async function insertPickedPage() {
+    const returnToText = keepSelection(pageContainer)
+    const page = await pickPage()
+    returnToText()
+    if (page) addNewLink(`/page/${page.id}`, page.name, page.id)
+}
+
+const phoneTools = {
+    tools: [
+        { label: 'Undo', icon: 'undo', run: () => document.execCommand('undo') },
+        { label: 'Bold', word: 'B', run: () => document.execCommand('bold') },
+        { label: 'File or image', icon: 'picture', run: insertFile },
+        { label: 'Web link', icon: 'link', run: insertWebLink },
+    ],
+    more: [
+        { label: 'Page link', run: insertPickedPage },
+        { label: 'Indent', run: indent },
+        ...stampTools((text) => document.execCommand('insertText', false, text)),
+    ],
+}
+
 function handleKeysInPageContainer(e) {
     // If dropdown is open, route navigation keys to it
     if (pageLinkAnchorRect && pageLinkDropdown) {
@@ -96,14 +184,13 @@ function handleKeysInPageContainer(e) {
 
     if (e.ctrlKey && e.key.toLowerCase() === 'i') {
         e.preventDefault()
-        insertFileModalLinkLabel = window.getSelection().toString()
-        showInsertFileModal = true
+        insertFile()
         return
     }
 
     if (e.key === 'Tab') {
         e.preventDefault()
-        document.execCommand('insertHTML', false, '&nbsp;&nbsp;&nbsp;&nbsp;')
+        indent()
         return
     }
 
@@ -355,6 +442,7 @@ import InsertFileModal from '../Modals/InsertFileModal.svelte'
             spellcheck="false"
             on:input={onInput}
             bind:this={pageContainer}
+            use:writingTools={phoneTools}
             on:paste={handlePaste}
             {style}
         ></div>
@@ -373,6 +461,7 @@ import InsertFileModal from '../Modals/InsertFileModal.svelte'
         bind:contentEditableDivToFocus={pageContainer}
         bind:insertFileModalLinkLabel
         bind:showInsertFileModal
+        onInsertLink={$phoneFrame ? addNewLink : null}
     ></InsertFileModal>
 {/if}
 

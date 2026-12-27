@@ -26,6 +26,19 @@ const ACTIVITY_EVENTS = ['keydown', 'input', 'compositionstart', 'paste', 'cut',
 
 let lastActivityAt = -Infinity
 let listening = false
+let forms = 0
+
+/** Keeps an open page from being loaded again until the function it returns is
+ *  called. For a form whose answer goes into the text, such as a link: loading
+ *  the page again takes away the place it was opened from. */
+export function holdOutsideChanges() {
+    forms++
+    return () => {
+        forms--
+        // What the form puts in is saved a moment later, like typing.
+        lastActivityAt = Date.now()
+    }
+}
 
 function noteActivity(event) {
     // The click that brings the window back into focus is the person arriving,
@@ -67,6 +80,7 @@ export function watchForOutsideChanges(pageId, reload, fetchRevision = () => fet
         if (stopped || checking) return
         // A hidden tab asks again when it is shown.
         if (document.visibilityState === 'hidden') return
+        if (forms) return schedule(QUIET_MS)
         const quietFor = Date.now() - lastActivityAt
         if (quietFor < QUIET_MS) return schedule(QUIET_MS - quietFor)
 
@@ -81,7 +95,7 @@ export function watchForOutsideChanges(pageId, reload, fetchRevision = () => fet
         }
         checking = false
         if (stopped) return
-        if (changed && lastActivityAt < startedAt) {
+        if (changed && !forms && lastActivityAt < startedAt) {
             reload()
         } else if (changed) {
             // The person started on the page while it was asking. Their
@@ -132,11 +146,11 @@ export const scrollPlaces = (page) =>
 /**
  * Call just before the content inside `content` is replaced by the same page
  * loaded again. Every scrolled element in `page` is put back where it was once
- * `loaded` resolves and the new content is laid out.
+ * `loaded` resolves and the new content is laid out. Resolves once it is.
  */
 export function keepScrollPlace(page, content, loaded) {
-    if (!page || !content) return
-    returnToPlaces(page, content, scrollPlaces(page), loaded)
+    if (!page || !content) return Promise.resolve()
+    return returnToPlaces(page, content, scrollPlaces(page), loaded)
 }
 
 /**
@@ -151,7 +165,7 @@ export function returnToPlaces(page, content, places, loaded) {
     const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
     // A load that never answers must not leave the page hidden.
     const giveUp = new Promise((resolve) => setTimeout(resolve, 5_000))
-    Promise.race([loaded, giveUp])
+    return Promise.race([loaded, giveUp])
         .then(() => new Promise((resolve) => setTimeout(resolve)))
         .then(frame)
         .then(frame)
