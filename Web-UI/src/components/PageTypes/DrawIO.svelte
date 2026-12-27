@@ -25,9 +25,9 @@ function fetchPage(pageId) {
     }
 }
 
-import debounce from '../../helpers/debounce.js'
+import { saveSoon } from '../../helpers/pageLeaving.js'
 
-const savePageContent = debounce(function () {
+const savePageContent = saveSoon(function () {
     fetchPlus
         .put(`/pages/${pageId}`, {
             pageContent,
@@ -65,11 +65,19 @@ function receive(event) {
     }
 }
 
+// draw.io tells of a text only once it is finished, by a press elsewhere in the
+// drawing. A press outside it, such as on another page, is to finish it too.
+function finishText() {
+    iframe?.contentWindow.postMessage(JSON.stringify({ action: 'resetEditor' }), '*')
+}
+
 onMount(() => {
     window.addEventListener('message', receive)
+    window.addEventListener('pointerdown', finishText, true)
 
     return () => {
         window.removeEventListener('message', receive)
+        window.removeEventListener('pointerdown', finishText, true)
     }
 })
 

@@ -9,7 +9,7 @@ export let style = ''
 import fetchPlus from '../../helpers/fetchPlus.js'
 import { dndzone, dragHandleZone, dragHandle } from 'svelte-dnd-action'
 import { flip } from 'svelte/animate'
-import debounce from '../../helpers/debounce.js'
+import { saveSoon } from '../../helpers/pageLeaving.js'
 import { isTouchPrimary } from '../../actions/touchGuard.js'
 
 let pageContent = null
@@ -148,16 +148,21 @@ function fetchPage(pageId) {
     }
 }
 
-const savePageContent = debounce(function () {
+// Saving goes on while a title is typed. One that is empty for now keeps its name.
+const titlesBefore = {}
+const withTitle = (key, value) =>
+    value?.id in titlesBefore && !value.title.trim()
+        ? { ...value, title: titlesBefore[value.id] }
+        : value
+
+const savePageContent = saveSoon(function () {
     if (pageId === null) {
         return
     }
 
     fetchPlus
         .put(`/pages/${pageId}`, {
-            pageContent: JSON.stringify({
-                boards,
-            }),
+            pageContent: JSON.stringify({ boards }, withTitle),
         })
         .catch(tellSaveFailed)
 }, 500)
@@ -175,6 +180,7 @@ function handleAddCard(boardId) {
             updatedAt: now,
         }
         board.cards.unshift(newCard)
+        titlesBefore[newCard.id] = newCard.title
         setCardEditing(newCard.id, true, true) // Mark as new card
         boards = boards // trigger svelte reactivity
         savePageContent()
@@ -186,6 +192,7 @@ function handleEditCard(boardId, cardId) {
     if (board) {
         const card = board.cards.find((c) => c.id === cardId)
         if (card) {
+            titlesBefore[cardId] = card.title
             setCardEditing(cardId, true, false) // Not a new card
             boards = boards // trigger svelte reactivity
         }
@@ -442,6 +449,7 @@ function endKeyboardDrag() {
                                                 type="text"
                                                 class="card-title-input"
                                                 bind:value={card.title}
+                                                on:input={savePageContent}
                                                 on:blur={() =>
                                                     saveCardTitle(
                                                         board.id,
@@ -511,6 +519,7 @@ function endKeyboardDrag() {
                                         <textarea
                                             class="card-description-input"
                                             bind:value={card.description}
+                                            on:input={savePageContent}
                                             on:blur={() =>
                                                 saveCardDescription(
                                                     board.id,
@@ -619,6 +628,7 @@ function endKeyboardDrag() {
                                                 type="text"
                                                 class="card-title-input"
                                                 bind:value={card.title}
+                                                on:input={savePageContent}
                                                 on:blur={() =>
                                                     saveCardTitle(
                                                         board.id,
@@ -687,6 +697,7 @@ function endKeyboardDrag() {
                                         <textarea
                                             class="card-description-input"
                                             bind:value={card.description}
+                                            on:input={savePageContent}
                                             on:blur={() =>
                                                 saveCardDescription(
                                                     board.id,

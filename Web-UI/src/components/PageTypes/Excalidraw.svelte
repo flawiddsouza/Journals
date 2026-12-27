@@ -2,6 +2,8 @@
 import { onDestroy, onMount } from 'svelte'
 import { baseURL } from '../../../config.js'
 import fetchPlus from '../../helpers/fetchPlus.js'
+import { saveSoon } from '../../helpers/pageLeaving.js'
+import { saveComing, tellSaveFailed } from '../../helpers/pageRevisions.js'
 import {
     addExcalidrawFileNames,
     createExcalidrawLibraryAdapter,
@@ -27,12 +29,13 @@ let useHandleLibrary
 let initialData
 let fileNames = {}
 let latestScene = null
-let saveTimer = null
 let saveQueue = Promise.resolve()
 let destroyed = false
 let theme = getExcalidrawTheme()
 let themeObserver
 let lastSavedPageContent = ''
+// The drawing as it was opened or last saved, without the place being looked at.
+let lastSavedDrawing = null
 let libraryChannel = null
 let libraryPopup = null
 const uploads = new Map()
@@ -132,7 +135,9 @@ async function uploadFile(fileId, file) {
     }
 }
 
-async function saveLatestScene() {
+const serializeDrawing = ({ elements, appState }) => serializeAsJSON(elements, appState, {}, 'database')
+
+async function saveLatestScene(sent, isWorthAsking) {
     if (!latestScene || viewOnly || pageContentOverride !== undefined) return
 
     let scene = latestScene
@@ -168,25 +173,31 @@ async function saveLatestScene() {
 
     if (pageContent === lastSavedPageContent) return
 
-    await fetchPlus.put(`/pages/${pageId}`, { pageContent })
+    const drawing = serializeDrawing(scene)
+    const request = fetchPlus.put(`/pages/${pageId}`, { pageContent }, {}, isWorthAsking)
+    sent()
+    await request
     lastSavedPageContent = pageContent
+    lastSavedDrawing = drawing
     errorMessage = ''
 }
 
 function queueSave() {
-    saveQueue = saveQueue.then(saveLatestScene).catch(() => {
+    const isWorthAsking = !latestScene || serializeDrawing(latestScene) !== lastSavedDrawing
+    const sent = saveComing(pageId, isWorthAsking)
+    saveQueue = saveQueue.then(() => saveLatestScene(sent, isWorthAsking)).catch((failure) => {
         errorMessage = 'Drawing save failed.'
-    })
+        // Nobody sees the message on the drawing any more.
+        if (destroyed) tellSaveFailed(failure)
+    }).finally(sent)
 }
 
-function scheduleSave() {
-    clearTimeout(saveTimer)
-    saveTimer = setTimeout(queueSave, 700)
-}
+const scheduleSave = saveSoon(queueSave, 700)
 
 function handleChange(elements, appState, files) {
     if (viewOnly || pageContentOverride !== undefined) return
     latestScene = { elements, appState, files }
+    lastSavedDrawing ??= serializeDrawing(latestScene)
     scheduleSave()
 }
 
@@ -433,7 +444,6 @@ onDestroy(() => {
         queueSave()
     }
     destroyed = true
-    clearTimeout(saveTimer)
     themeObserver?.disconnect()
     libraryChannel?.close()
     closeLibraryPopup()

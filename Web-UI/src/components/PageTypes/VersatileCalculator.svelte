@@ -6,7 +6,7 @@ export let pageContentOverride = undefined
 export let style = ''
 
 import fetchPlus from '../../helpers/fetchPlus.js'
-import debounce from '../../helpers/debounce.js'
+import { saveSoon } from '../../helpers/pageLeaving.js'
 import Core from './VersatileCalculator/Core.svelte'
 import { normalizeSections } from './VersatileCalculator/state.js'
 
@@ -44,7 +44,7 @@ function fetchPage(id) {
 
 $: if (pageContentOverride === undefined && pageId) fetchPage(pageId)
 
-const savePageContent = debounce(function () {
+const savePageContent = saveSoon(function () {
     if (pageId === null) return
     fetchPlus
         .put(`/pages/${pageId}`, { pageContent: JSON.stringify({ sections }) })

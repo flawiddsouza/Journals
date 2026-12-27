@@ -7,7 +7,7 @@ import TaskItem from '@tiptap/extension-task-item'
 import { Fragment, Node, Slice } from '@tiptap/pm/model'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import fetchPlus from '../../helpers/fetchPlus.js'
-import debounce from '../../helpers/debounce.js'
+import { saveSoon } from '../../helpers/pageLeaving.js'
 import {
     countTaskItems,
     createEmptyTaskListDocument,
@@ -110,7 +110,7 @@ function fetchPage(pageId) {
         })
 }
 
-const savePageContent = debounce(function () {
+const savePageContent = saveSoon(function () {
     if (!pageId || viewOnly || pageContentOverride !== undefined) return
 
     fetchPlus
@@ -501,7 +501,10 @@ function mountEditor(element) {
         editable: !viewOnly && pageContentOverride === undefined,
         autofocus: !viewOnly ? 'end' : false,
         onUpdate({ editor: editor_updated }) {
-            pageContent = editor_updated.getJSON()
+            const pageContentNow = editor_updated.getJSON()
+            // Opening a list tells of an update too, with nothing changed.
+            if (JSON.stringify(pageContentNow) === JSON.stringify(pageContent)) return
+            pageContent = pageContentNow
             taskCount = countTaskItems(pageContent)
             savePageContent()
         },

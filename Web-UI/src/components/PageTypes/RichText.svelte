@@ -1,5 +1,5 @@
 <script>
-import { tellSaveFailed } from '../../helpers/pageRevisions.js'
+import { saveComing, tellSaveFailed } from '../../helpers/pageRevisions.js'
 export let pageId = null
 export let viewOnly = false
 export let pageContentOverride = undefined
@@ -27,9 +27,9 @@ function fetchPage(pageId) {
     }
 }
 
-import debounce from '../../helpers/debounce.js'
+import { onLeaving, saveSoon } from '../../helpers/pageLeaving.js'
 
-const savePageContent = debounce(function () {
+const savePageContent = saveSoon(function () {
     fetchPlus
         .put(`/pages/${pageId}`, {
             pageContent: JSON.stringify(pageContent),
@@ -231,8 +231,7 @@ function getPageContentHTML() {
 
 $: pageContentParsed = pageContent ? getPageContentHTML() : ''
 
-onDestroy(async () => {
-    isClosed = true
+async function closeEditor() {
     if (editor) {
         if (pageContainer) {
             pageContainer.removeEventListener('keydown', handlePageLinkKeydown, true)
@@ -241,7 +240,17 @@ onDestroy(async () => {
         if (isChangeUntold) await takeContent()
         editor.destroy()
     }
+}
+
+onDestroy(() => {
+    isClosed = true
+    closeEditor().finally(saveComing(pageId))
 })
+onDestroy(
+    onLeaving(() => {
+        if (isChangeUntold) takeContent().finally(saveComing(pageId))
+    }),
+)
 
 import InsertFileModal from '../Modals/InsertFileModal.svelte'
 import PageLinkDropdown from '../PageLinkDropdown.svelte'

@@ -45,12 +45,15 @@ function fetchPage(pageId) {
     }
 }
 
-import debounce from '../../helpers/debounce.js'
+import { saveSoon } from '../../helpers/pageLeaving.js'
+import { tellSaveFailed } from '../../helpers/pageRevisions.js'
 
-const savePageContent = debounce(function () {
-    fetchPlus.put(`/pages/${pageId}`, {
-        pageContent: JSON.stringify(pageContent),
-    })
+const savePageContent = saveSoon(function () {
+    fetchPlus
+        .put(`/pages/${pageId}`, {
+            pageContent: JSON.stringify(pageContent),
+        })
+        .catch(tellSaveFailed)
 }, 500)
 
 import { onMount } from 'svelte'

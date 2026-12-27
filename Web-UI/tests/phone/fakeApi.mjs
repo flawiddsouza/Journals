@@ -127,6 +127,7 @@ export async function serveNotebook(page, { open = null, theme = 'golden' } = {}
       return json(route, { success: true })
     }
     if (path.startsWith('/pages/name/')) found.name = body.pageName
+    else if (method === 'PUT' && /^\/pages\/\d+$/.test(path)) found.content = body.pageContent
     else if (method === 'DELETE' && path.startsWith('/pages/')) pages.splice(pages.indexOf(found), 1)
     else if (method === 'GET' && path.startsWith('/pages/')) {
       return json(route, pages.filter((made) => made.section_id === id && !made.parent_id).map(listed))

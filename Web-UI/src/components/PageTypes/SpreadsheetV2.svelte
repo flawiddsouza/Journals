@@ -1,6 +1,8 @@
 <script>
 import { onDestroy, onMount } from 'svelte'
 import fetchPlus from '../../helpers/fetchPlus.js'
+import { onLeaving, saveSoon } from '../../helpers/pageLeaving.js'
+import { saveComing, tellSaveFailed } from '../../helpers/pageRevisions.js'
 import {
     focusSpreadsheetV2CellEditor,
     focusSpreadsheetV2Workbook,
@@ -28,9 +30,10 @@ let scrollRepaintListener
 let themeObserver
 let cellEditorActivatedContextKey
 let cellEditorUnitId
-let saveTimer
 let saveQueue = Promise.resolve()
 let lastQueuedContent = ''
+// The same without the place being looked at.
+let lastQueuedCells = ''
 let loadState = 'loading'
 let saveState = 'saved'
 let loadError = ''
@@ -74,14 +77,18 @@ function focusCellEditorAfterDoubleClick(event) {
     })
 }
 
-function getSnapshotContent() {
+function getSnapshot() {
     captureSheetViewState(workbook.getActiveSheet())
 
-    return stringifySpreadsheetV2Content(
-        workbook.save(),
-        workbook.getActiveSheet()?.getSheetId() || null,
-        viewStateBySheetId,
-    )
+    const workbookData = workbook.save()
+    return {
+        cells: JSON.stringify(workbookData),
+        content: stringifySpreadsheetV2Content(
+            workbookData,
+            workbook.getActiveSheet()?.getSheetId() || null,
+            viewStateBySheetId,
+        ),
+    }
 }
 
 function captureSheetViewState(worksheet) {
@@ -205,11 +212,11 @@ function handleViewStateChange({ worksheet }) {
 }
 
 function queueSave() {
-    if (viewOnly || pageContentOverride !== undefined || destroyed) return
+    if (viewOnly || pageContentOverride !== undefined) return
 
-    let content
+    let content, cells
     try {
-        content = getSnapshotContent()
+        ;({ content, cells } = getSnapshot())
     } catch {
         return
     }
@@ -219,25 +226,54 @@ function queueSave() {
         return
     }
 
+    const isWorthAsking = cells !== lastQueuedCells
     lastQueuedContent = content
+    lastQueuedCells = cells
     saveState = 'saving'
 
+    const sent = saveComing(pageId, isWorthAsking)
     saveQueue = saveQueue
         .catch(() => undefined)
-        .then(() =>
-            fetchPlus.put(`/pages/${pageId}`, {
-                pageContent: content,
-            }),
-        )
+        .then(() => {
+            const request = fetchPlus.put(
+                `/pages/${pageId}`,
+                { pageContent: content },
+                {},
+                isWorthAsking,
+            )
+            sent()
+            return request
+        })
         .then(() => {
             if (!destroyed && content === lastQueuedContent) {
                 saveState = 'saved'
             }
         })
-        .catch(() => {
+        .catch((failure) => {
+            // Leaving the page, or the next change, tries again.
+            if (content === lastQueuedContent) lastQueuedContent = lastQueuedCells = ''
             if (!destroyed) saveState = 'error'
+            else tellSaveFailed(failure)
         })
 }
+
+const queueSaveSoon = saveSoon(queueSave, 650)
+
+// The text of a cell being edited is in the workbook only once the edit ends.
+async function saveCellBeingEdited() {
+    const ended = workbook.endEditingAsync(true)
+    // Mostly the text is in by now, in time for a tab that closes. A formula
+    // that was pointing at another sheet takes a moment longer.
+    queueSaveSoon()
+    await ended
+    queueSaveSoon()
+}
+
+onDestroy(
+    onLeaving((closing) => {
+        if (closing && workbook?.isCellEditing()) saveCellBeingEdited()
+    }),
+)
 
 function scheduleSave() {
     if (
@@ -249,8 +285,7 @@ function scheduleSave() {
         return
 
     saveState = 'saving'
-    clearTimeout(saveTimer)
-    saveTimer = setTimeout(queueSave, 650)
+    queueSaveSoon()
 }
 
 async function loadPageContent() {
@@ -331,7 +366,7 @@ async function startEditor() {
         if (viewOnly || pageContentOverride !== undefined) {
             await workbook.getWorkbookPermission().setReadOnly()
         } else {
-            lastQueuedContent = getSnapshotContent()
+            ;({ content: lastQueuedContent, cells: lastQueuedCells } = getSnapshot())
             commandListener = univerAPI.addEvent(
                 univerAPI.Event.CommandExecuted,
                 scheduleSave,
@@ -409,19 +444,21 @@ function retryLoad() {
 
 onMount(startEditor)
 
-onDestroy(() => {
-    clearTimeout(saveTimer)
-
-    if (workbook && !viewOnly && pageContentOverride === undefined) {
-        queueSave()
-    }
-
+onDestroy(async () => {
     destroyed = true
     commandListener?.dispose()
     viewStateListeners.forEach((listener) => listener.dispose())
     scrollRepaintListener?.dispose()
     themeObserver?.disconnect()
-    univer?.dispose()
+
+    const sent = saveComing(pageId)
+    try {
+        if (workbook?.isCellEditing()) await saveCellBeingEdited()
+        else if (workbook) queueSave()
+    } finally {
+        sent()
+        univer?.dispose()
+    }
 })
 </script>
 

@@ -2,9 +2,13 @@ import { token } from '../stores.js'
 import { baseURL } from '../../config.js'
 import { logoutAccount } from './account.js'
 import { noteListChange } from './pageListAnswers.js'
+import { holdLeaving, takeKeepalive } from './pageLeaving.js'
 import { withPageRevision } from './pageRevisions.js'
 
-const request = function (method, url, data, headers = {}) {
+// Saves of a page and its name are not to be lost when the tab closes.
+const isPageSave = (method, url) => method.toUpperCase() === 'PUT' && /^\/pages\/(name\/)?\d+$/.test(url)
+
+const request = function (method, url, data, headers = {}, release = null) {
     const isMultipart = data instanceof FormData
     const baseHeaders = isMultipart
         ? { Accept: 'application/json', Token: fetchPlus.headers['Token'] }
@@ -12,11 +16,14 @@ const request = function (method, url, data, headers = {}) {
     // A full address goes where it says: the MCP sidecar is served from the
     // app's own address, not the API's.
     const address = /^https?:\/\//.test(url) ? url : baseURL + url
-    return fetch(address, {
+    const body = isMultipart ? data : JSON.stringify(data)
+    const giveBack = release && takeKeepalive(body)
+    const answer = fetch(address, {
         method: method.toUpperCase(),
-        body: isMultipart ? data : JSON.stringify(data),
+        body,
         credentials: fetchPlus.credentials,
         headers: Object.assign({}, baseHeaders, headers),
+        ...(giveBack && { keepalive: true }),
     })
         .then((res) => (res.ok ? res.json() : Promise.reject(res)))
         .catch((res) => {
@@ -38,6 +45,12 @@ const request = function (method, url, data, headers = {}) {
             }
             return Promise.reject(res)
         })
+    if (giveBack) {
+        // From here on the browser sees it through.
+        release()
+        answer.then(giveBack, giveBack)
+    }
+    return answer
 }
 
 /**
@@ -66,11 +79,13 @@ export function refreshLogin(failure) {
 }
 
 // Loading and saving page content goes through the revision check. Everything
-// else is sent as it is.
-const fetchPlus = function (method, url, data, headers = {}) {
+// else is sent as it is. `isWorthAsking` is that of `holdLeaving`.
+const fetchPlus = function (method, url, data, headers = {}, isWorthAsking = true) {
+    const release = isPageSave(method, url) ? holdLeaving(isWorthAsking) : null
     const answer = withPageRevision(method, url, data, (dataToSend) =>
-        request(method, url, dataToSend, headers),
+        request(method, url, dataToSend, headers, release),
     )
+    if (release) answer.then(release, release)
     noteListChange(method, url, answer)
     return answer
 }

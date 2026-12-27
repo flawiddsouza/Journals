@@ -57,9 +57,9 @@ function fetchPage(pageId) {
     }
 }
 
-import debounce from '../../helpers/debounce.js'
+import { saveSoon } from '../../helpers/pageLeaving.js'
 
-const savePageContent = debounce(function () {
+const savePageContent = saveSoon(function () {
     fetchPlus
         .put(`/pages/${pageId}`, {
             pageContent,

@@ -9,6 +9,7 @@ export let pageContentOverride = undefined
 
 import fetchPlus from '../../helpers/fetchPlus.js'
 import debounce from '../../helpers/debounce.js'
+import { saveSoon } from '../../helpers/pageLeaving.js'
 import { onMount, tick } from 'svelte'
 import { eventStore } from '../../stores.js'
 
@@ -396,7 +397,7 @@ function fetchPage(id) {
     })
 }
 
-const savePageContent = debounce(async function () {
+const savePageContent = saveSoon(async function () {
     // Do not save when viewing history or explicitly view-only
     if (readOnlyMode) return
     const payload = JSON.stringify({ files: { ...files, modules }, kv })

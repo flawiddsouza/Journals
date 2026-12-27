@@ -2,7 +2,8 @@
 import Page from './Page.svelte'
 import PageNav from './PageNav.svelte'
 import BacklinksPanel from './BacklinksPanel.svelte'
-import debounce from '../helpers/debounce.js'
+import { saveSoon } from '../helpers/pageLeaving.js'
+import { tellSaveFailed } from '../helpers/pageRevisions.js'
 import fetchPlus from '../helpers/fetchPlus.js'
 import { getTheme, setTheme as persistTheme, initTheme } from '../helpers/theme.js'
 import { shouldShowPageNav } from '../helpers/pageCapabilities.js'
@@ -32,10 +33,10 @@ async function getPageInfo() {
     }
 }
 
-const updatePageName = debounce(function (e) {
+const updatePageName = saveSoon(function (e) {
     fetchPlus.put(`/pages/name/${activePage.id}`, {
         pageName: e.target.innerText,
-    })
+    }).catch(tellSaveFailed)
 }, 500)
 
 $: if (activePage && activePage.id) {

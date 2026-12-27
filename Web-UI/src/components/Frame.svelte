@@ -639,11 +639,11 @@ const notebookMenuItems = [
     { text: 'Delete notebook', run: deleteNotebook, danger: true },
 ]
 
-import debounce from '../helpers/debounce.js'
+import { saveSoon } from '../helpers/pageLeaving.js'
 
 // Another page or section can be open by the time it is saved.
 const updatePageName = (e) => savePageName(activePage.id, e.target.innerText)
-const savePageName = debounce(function (pageId, pageName) {
+const savePageName = saveSoon(function (pageId, pageName) {
     fetchPlus.put(`/pages/name/${pageId}`, { pageName }).catch(tellSaveFailed)
     const page = pages.find((page) => page.id === pageId)
     if (!page) return

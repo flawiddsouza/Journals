@@ -5,15 +5,21 @@
 // sends it along, so every page type gets the check without knowing about it.
 
 import { clearBanner, showAlert, showBanner, showConfirm } from './dialogs.js'
+import { holdLeaving } from './pageLeaving.js'
 
 const CONTENT_URL = /^\/pages\/content\/(\d+)$/
 const SAVE_URL = /^\/pages\/(\d+)$/
+const NAME_URL = /^\/pages\/name\/(\d+)$/
 
 const revisions = new Map()
-// One save per page at a time. A second one sent before the first answers
-// would carry the revision the first is about to replace.
+// One save per page at a time, and one of its name. A second one sent before the
+// first answers would carry the revision the first is about to replace, or could
+// arrive before it.
 const saves = new Map()
 const conflicted = new Set()
+// What will lead to a save of a page left just now, such as an editor giving up
+// its last words or a picture still being uploaded.
+const comings = new Map()
 // Counts each load and save of a page as it starts and as it answers, so a
 // check for changes made elsewhere can tell that one of this tab's own crossed it.
 const touches = new Map()
@@ -49,6 +55,37 @@ export function tellSaveFailed(failure) {
     showAlert('Page Save Failed')
 }
 
+/** Says that a save of the page will follow. A load of the page waits, and so
+ *  does the tab when it is being closed, until the function it returns is
+ *  called, once the save has been asked for or is not needed after all.
+ *  `isWorthAsking` is that of `holdLeaving`. */
+export function saveComing(pageId, isWorthAsking = true) {
+    const id = String(pageId)
+    const release = holdLeaving(isWorthAsking)
+    let asked
+    const coming = new Promise((resolve) => (asked = resolve))
+    comings.set(id, [...(comings.get(id) || []), coming])
+    return () => {
+        release()
+        asked()
+        const left = (comings.get(id) || []).filter((other) => other !== coming)
+        if (left.length) comings.set(id, left)
+        else comings.delete(id)
+    }
+}
+
+/** Runs `save` once the save before it under the same key has answered. */
+function saveInTurn(key, save) {
+    const previous = saves.get(key)
+    const request = previous ? previous.then(save, save) : save()
+    saves.set(key, request)
+    const forget = () => {
+        if (saves.get(key) === request) saves.delete(key)
+    }
+    request.then(forget, forget)
+    return request
+}
+
 /**
  * Wraps a request when it loads or saves page content, and passes any other
  * straight through. `send(data)` makes the request and resolves to its JSON.
@@ -74,7 +111,8 @@ export function withPageRevision(method, url, data, send) {
             loadWaiters.delete(pageId)
             waiters.forEach((resolve) => resolve())
         }
-        return Promise.resolve(saves.get(pageId))
+        return Promise.all(comings.get(pageId) || [])
+            .then(() => saves.get(pageId))
             .then(settled, settled)
             .then(() => send(data))
             .then(
@@ -93,6 +131,7 @@ export function withPageRevision(method, url, data, send) {
             )
     }
 
+    if (verb === 'PUT' && NAME_URL.test(url)) return saveInTurn(url, () => send(data))
     if (!saving) return send(data)
 
     const pageId = saving[1]
@@ -117,14 +156,7 @@ export function withPageRevision(method, url, data, send) {
             },
         )
     }
-    const previous = saves.get(pageId)
-    const request = previous ? previous.then(save, save) : save()
-    saves.set(pageId, request)
-    const forget = () => {
-        if (saves.get(pageId) === request) saves.delete(pageId)
-    }
-    request.then(forget, forget)
-    return request
+    return saveInTurn(pageId, save)
 }
 
 /**
@@ -156,6 +188,7 @@ export function whenPageLoaded(pageId) {
 export function resetPageRevisions() {
     revisions.clear()
     saves.clear()
+    comings.clear()
     conflicted.clear()
     touches.clear()
     loadWaiters.clear()

@@ -1,11 +1,17 @@
 import fetchPlus from './fetchPlus.js'
+import { holdLeaving } from './pageLeaving.js'
 
 // Share pending saves across table instances so closing and reopening a page
 // cannot let an older request overwrite newer edits. Other pages stay independent.
 const pageSaveRequests = new Map()
 
 export function saveTablePageContent(pageId, pageContent) {
-    const save = () => fetchPlus.put(`/pages/${pageId}`, { pageContent })
+    const release = holdLeaving()
+    const save = () => {
+        const request = fetchPlus.put(`/pages/${pageId}`, { pageContent })
+        release()
+        return request
+    }
     const requestPrevious = pageSaveRequests.get(pageId)
     // A failed save must not prevent a later full snapshot from being saved.
     const request = requestPrevious ? requestPrevious.then(save, save) : save()

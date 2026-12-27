@@ -127,6 +127,8 @@ $: fetchPage(pageId)
 
 import fetchPlus from '../../helpers/fetchPlus.js'
 import { cellText, cellTextLines } from '../../helpers/cellText.js'
+import { onLeaving } from '../../helpers/pageLeaving.js'
+import { tellSaveFailed } from '../../helpers/pageRevisions.js'
 import { fetchTablePageContent, saveTablePageContent } from '../../helpers/tablePagePersistence.js'
 
 let editableTable = null
@@ -234,9 +236,7 @@ function flushPageContent() {
     if (!pageSavePending) return
     const { pageId: pageIdSaved, content } = pageSavePending
     pageSavePending = null
-    saveTablePageContent(pageIdSaved, JSON.stringify(content)).catch((error) => {
-        console.error('Table save failed', error)
-    })
+    saveTablePageContent(pageIdSaved, JSON.stringify(content)).catch(tellSaveFailed)
 }
 onDestroy(() => {
     loaded = false
@@ -244,6 +244,7 @@ onDestroy(() => {
     historyFocusRequest++
     flushPageContent()
 })
+onDestroy(onLeaving(flushPageContent))
 
 function queueSavePageContent() {
     if (pageId === null || viewOnly || pageContentOverride !== undefined) return
