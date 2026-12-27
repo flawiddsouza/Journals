@@ -1,3 +1,11 @@
+<script context="module">
+// Page id to where it was scrolled when it was last left.
+const placesLeft = new Map()
+// How each page on screen notes its place. A page group or Favorites that is left
+// calls them all, as the page in it is off the screen by the time it is told.
+const notePlaces = new Set()
+</script>
+
 <script>
 import Table from './PageTypes/Table.svelte'
 import FlatPage from './PageTypes/FlatPage.svelte'
@@ -14,10 +22,11 @@ import MiniApp from './PageTypes/MiniApp.svelte'
 import VersatileCalculator from './PageTypes/VersatileCalculator.svelte'
 import TaskList from './PageTypes/TaskList.svelte'
 import { format } from 'date-fns'
-import { onDestroy } from 'svelte'
+import { onDestroy, onMount } from 'svelte'
 import defaultKeydownHandlerForContentEditableArea from '../helpers/defaultKeydownHandlerForContentEditableArea.js'
-import { keepScrollPlace, watchForOutsideChanges } from '../helpers/outsideChanges.js'
+import { isReturning, keepScrollPlace, returnToPlaces, scrollPlaces, watchForOutsideChanges } from '../helpers/outsideChanges.js'
 import { whenPageLoaded } from '../helpers/pageRevisions.js'
+import { phoneFrame } from '../helpers/phoneFrame.js'
 
 export let notebooks = []
 export let activePage = null
@@ -70,6 +79,24 @@ function watchPage(pageId) {
 }
 
 onDestroy(() => stopWatching?.())
+
+// On a phone a page comes back where it was left, as only one shows at a time.
+// The page inside a page group or Favorites does this itself.
+onMount(() => {
+    const places = $phoneFrame && placesLeft.get(activePage?.id)
+    if (places && entriesElement) returnToPlaces(pageElement, entriesElement, places, whenPageLoaded(activePage.id))
+})
+function notePlace() {
+    if (!$phoneFrame || !pageElement?.isConnected || watchedPageId === null) return
+    // Left again before it was back at its place, which still holds then.
+    if (entriesElement && isReturning(entriesElement)) return
+    placesLeft.set(watchedPageId, scrollPlaces(pageElement))
+}
+notePlaces.add(notePlace)
+onDestroy(() => {
+    notePlaces.forEach((note) => note())
+    notePlaces.delete(notePlace)
+})
 
 function makeContentEditableSingleLine(e) {
     if (e.key.toLowerCase() === 'enter') {

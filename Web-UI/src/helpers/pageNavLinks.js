@@ -1,5 +1,7 @@
 import { getPageCapabilities } from './pageCapabilities.js'
 
+// `opensView` marks a link whose dialog opens over the menu it was picked from on
+// a phone, so closing the dialog comes back to that menu.
 export function generatePageLinks(
     activePage,
     {
@@ -25,6 +27,7 @@ export function generatePageLinks(
                 href: '#page-help',
                 text: 'Help',
                 onClick: handlers.openHelp,
+                opensView: true,
             },
         ]
     }
@@ -33,12 +36,14 @@ export function generatePageLinks(
         href: '#view-page-history',
         text: 'History',
         onClick: handlers.openHistory,
+        opensView: true,
     })
 
     links.push({
         href: '#view-page-uploads',
         text: 'Uploads',
         onClick: handlers.openUploads,
+        opensView: true,
     })
 
     links.push({
@@ -52,6 +57,7 @@ export function generatePageLinks(
             href: '#view-page-styles',
             text: 'Styles',
             onClick: handlers.openStyles,
+            opensView: true,
         })
     }
 
@@ -126,6 +132,7 @@ export function generatePageLinks(
         href: '#page-help',
         text: 'Help',
         onClick: handlers.openHelp,
+        opensView: true,
     })
 
     if (activePage.parent_id !== undefined && activePage.parent_id !== null) {

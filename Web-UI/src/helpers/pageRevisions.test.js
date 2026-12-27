@@ -191,6 +191,23 @@ describe('page revisions', () => {
         expect(loaded).toHaveBeenCalledTimes(1)
     })
 
+    it('a load for a view that is gone does not tell a waiter for the next one', async () => {
+        const left = deferred()
+        const newest = deferred()
+        const loaded = vi.fn()
+        const first = withPageRevision('get', '/pages/content/7', undefined, () => left.promise)
+        const second = withPageRevision('get', '/pages/content/7', undefined, () => newest.promise)
+        whenPageLoaded(7).then(loaded)
+        left.resolve({ revision: 'rev1' })
+        await first
+        await settled()
+        expect(loaded).not.toHaveBeenCalled()
+        newest.resolve({ revision: 'rev1' })
+        await second
+        await settled()
+        expect(loaded).toHaveBeenCalledTimes(1)
+    })
+
     it('other requests pass straight through, untouched', async () => {
         const send = vi.fn().mockResolvedValue({ ok: 1 })
         await withPageRevision('put', '/pages/name/7', { pageName: 'n' }, send)

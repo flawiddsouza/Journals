@@ -1,6 +1,9 @@
 <script>
 import { createEventDispatcher } from 'svelte'
 import { onMount } from 'svelte'
+import { get } from 'svelte/store'
+import { onPhoneBack } from '../helpers/phoneBack.js'
+import { phoneFrame } from '../helpers/phoneFrame.js'
 
 export let width = undefined
 export let backdrop = true
@@ -25,8 +28,12 @@ onMount(() => {
     }
 
     document.addEventListener('keyup', escapeHandler)
+    const closed = get(phoneFrame)
+        ? onPhoneBack(() => dispatch('close-modal'), { escape: false })
+        : null
 
     return () => {
+        closed?.()
         document.removeEventListener('keyup', escapeHandler)
     }
 })

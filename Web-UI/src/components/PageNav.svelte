@@ -1,5 +1,5 @@
 <script>
-import { showConfirm } from '../helpers/dialogs.js'
+import { arrived, showConfirm } from '../helpers/dialogs.js'
 export let activePage = null
 export let activeSection = null
 export let showBacklinks = false
@@ -19,19 +19,15 @@ let tableConfigureMode = false
 let tablePullPageId = null
 import Modal from './Modal.svelte'
 import Portal from './Portal.svelte'
-import FlatPageHistoryPreview from './FlatPageHistoryPreview.svelte'
-import TableHistoryPreview from './TableHistoryPreview.svelte'
+import PageHistoryPreview from './PageHistoryPreview.svelte'
 import { createPageHistoryContentLoader } from '../helpers/pageHistoryContentLoader.js'
-import Spreadsheet from './PageTypes/Spreadsheet.svelte'
-import SpreadsheetV2 from './PageTypes/SpreadsheetV2.svelte'
-import DrawIO from './PageTypes/DrawIO.svelte'
-import Excalidraw from './PageTypes/Excalidraw.svelte'
-import MiniApp from './PageTypes/MiniApp.svelte'
-import VersatileCalculator from './PageTypes/VersatileCalculator.svelte'
-import TaskList from './PageTypes/TaskList.svelte'
 import { format } from 'date-fns'
 import { eventStore } from '../stores.js'
-import { onDestroy } from 'svelte'
+import { getContext, onDestroy } from 'svelte'
+import PhoneSheet from './phone/PhoneSheet.svelte'
+import Icon from './phone/Icon.svelte'
+import { PAGE_DEPTH, offerPageMenu, phoneFrame } from '../helpers/phoneFrame.js'
+import { closeEverything, noticeOpening, onPhoneBack } from '../helpers/phoneBack.js'
 
 let showPageHistoryModal = false
 let showPageUploadsModal = false
@@ -76,10 +72,54 @@ const pageHistoryContentLoader = createPageHistoryContentLoader((id) =>
 )
 onDestroy(() => pageHistoryContentLoader.cancel())
 
-$: if (showPageHistoryModal && activePage) {
-    fetchPlus.get(`/page-history/${activePage.id}`).then((response) => {
-        pageHistory = response
-    })
+let pageHistoryLoaded = false
+
+let pageHistoryFailed = false
+
+$: if (showPageHistoryModal && activePage) loadPageHistory(activePage.id)
+
+async function loadPageHistory(pageId) {
+    pageHistoryFailed = false
+    let loaded = null
+    try {
+        loaded = await fetchPlus.get(`/page-history/${pageId}`)
+    } catch {
+        // Told below.
+    }
+    // Closed, or opened for another page meanwhile.
+    if (!showPageHistoryModal || activePage?.id !== pageId) return
+    pageHistory = loaded ?? pageHistory
+    pageHistoryLoaded = loaded !== null
+    pageHistoryFailed = !loaded
+}
+
+const formatVersion = (pageHistoryItem) => format(pageHistoryItem.created_at + 'Z', 'DD-MM-YYYY hh:mm:ss A')
+const isPinned = (pageHistoryItem) => pageHistoryItem.pinned && pageHistoryItem.pinned == 1
+
+// On a phone the versions and the one being read take turns on the screen, so
+// Back goes from the version to the list.
+let phoneVersionId = null
+let phoneVersionClosed = null
+$: phoneVersion = pageHistoryVersions.find((version) => version.id === phoneVersionId)
+
+function openPhoneVersion(version) {
+    phoneVersionId = version.id
+    viewPageHistoryItem(version)
+    phoneVersionClosed = onPhoneBack(closePhoneVersion)
+}
+
+function closePhoneVersion() {
+    phoneVersionId = null
+    phoneVersionClosed?.()
+    phoneVersionClosed = null
+}
+onDestroy(closePhoneVersion)
+
+function closePhoneHistory() {
+    if (phoneVersionId !== null) closePhoneVersion()
+    showPageHistoryModal = false
+    pageHistoryLoaded = false
+    pageHistory = []
 }
 
 function fetchPageUploads(page) {
@@ -146,6 +186,9 @@ function togglePinPageHistoryItem(pageHistoryItem) {
         })
 }
 
+const PAGE_FONTS = ['Ubuntu', 'Courier Prime', 'Roboto Mono', 'Roboto Slab', 'Roboto']
+const FONT_SIZE_UNITS = ['px', 'em', 'rem', '%']
+
 function startShowPageStylesModal() {
     showPageStylesModal = true
     pageStyles.fontSize = activePage.font_size || '14'
@@ -160,10 +203,29 @@ function resetPageStylesToDefault() {
 }
 
 function savePageStyles() {
-    fetchPlus.put(`/pages/styles/${activePage.id}`, pageStyles)
+    const saved = fetchPlus.put(`/pages/styles/${activePage.id}`, pageStyles)
     activePage.font_size = pageStyles.fontSize
     activePage.font_size_unit = pageStyles.fontSizeUnit
     activePage.font = pageStyles.font
+    return saved
+}
+
+async function savePhoneStyles() {
+    const page = activePage
+    const before = { font_size: page.font_size, font_size_unit: page.font_size_unit, font: page.font }
+    const openedSince = noticeOpening()
+    if (await arrived(savePageStyles())) {
+        if (!openedSince()) closeEverything()
+        return
+    }
+    // The sheet stays as it is, and the page goes back to what is saved.
+    Object.assign(page, before)
+    activePage = activePage
+}
+
+function resetPhoneStyles() {
+    resetPageStylesToDefault()
+    savePhoneStyles()
 }
 
 import { baseURL } from '../../config.js'
@@ -410,6 +472,12 @@ $: pageLinks = generatePageLinks(activePage, {
     handlers: linkHandlers,
 })
 
+// On a phone they are behind the ⋯ button.
+const depth = getContext(PAGE_DEPTH) ?? 0
+const owner = {}
+$: offerPageMenu(owner, $phoneFrame && activePage ? { depth, page: activePage, tools: pageLinks } : null)
+onDestroy(() => offerPageMenu(owner, null))
+
 // Reset Mini App config mode whenever the page changes
 $: if ((activePage?.id ?? null) !== lastActivePageId) {
     lastActivePageId = activePage?.id ?? null
@@ -482,7 +550,64 @@ $: if ((activePage?.id ?? null) !== lastActivePageId) {
         </Modal>
     {/if}
 
-    {#if showPageHistoryModal}
+    {#if showPageHistoryModal && $phoneFrame}
+        <PhoneSheet label="Page History" full onClose={closePhoneHistory}>
+            <div class="head">
+                <strong>
+                    {#if !phoneVersion}
+                        Page History
+                    {:else if phoneVersion.id === CURRENT_VERSION}
+                        Current version
+                    {:else}
+                        {formatVersion(phoneVersion)}
+                    {/if}
+                </strong>
+                <button type="button" aria-label="Close" on:click={closePhoneHistory}><Icon name="close" /></button>
+            </div>
+            {#if phoneVersion}
+                <div class="preview">
+                    <PageHistoryPreview
+                        page={activePage}
+                        content={pageHistoryItemViewPageContent}
+                        contentOlder={pageHistoryItemViewPageContentOlder}
+                        hasOlder={pageHistoryVersions.at(-1)?.id !== phoneVersion.id}
+                        loading={pageHistoryItemViewLoading}
+                        failed={pageHistoryItemViewError}
+                    />
+                </div>
+                <div class="foot">
+                    <button type="button" on:click={closePhoneVersion}>All versions</button>
+                    <span></span>
+                    {#if phoneVersion.id !== CURRENT_VERSION}
+                        <button type="button" on:click={() => togglePinPageHistoryItem(phoneVersion)}
+                            >{isPinned(phoneVersion) ? 'Unpin' : 'Pin'}</button
+                        >
+                        <button type="button" class="btn" on:click={() => restorePageHistoryItem(phoneVersion.id)}
+                            >Restore</button
+                        >
+                    {/if}
+                </div>
+            {:else}
+                <div class="rows">
+                    {#each pageHistoryVersions as version (version.id)}
+                        <button type="button" on:click={() => openPhoneVersion(version)}>
+                            <span>{version.id === CURRENT_VERSION ? 'Current version' : formatVersion(version)}</span>
+                            {#if isPinned(version)}<small>📌</small>{/if}
+                        </button>
+                    {:else}
+                        {#if pageHistoryFailed}
+                            <p class="none" role="alert">The history could not be loaded. Check your connection.</p>
+                            <button type="button" class="act" on:click={() => loadPageHistory(activePage.id)}
+                                >Try again</button
+                            >
+                        {:else if pageHistoryLoaded}
+                            <p class="none">No History Found</p>
+                        {/if}
+                    {/each}
+                </div>
+            {/if}
+        </PhoneSheet>
+    {:else if showPageHistoryModal}
         <Modal on:close-modal={() => (showPageHistoryModal = false)}>
             <h2 class="heading">Page History</h2>
             <div class:page-history-container={activePageHistoryItem}>
@@ -564,92 +689,15 @@ $: if ((activePage?.id ?? null) !== lastActivePageId) {
                 </div>
                 {#if activePageHistoryItem}
                     <div class="page-history-content oy-a">
-                        {#if ['FlatPage', 'FlatPageV2', 'Table'].includes(activePage.type)}
-                            {#if pageHistoryItemViewLoading}
-                                <div class="page-history-message">
-                                    Loading history...
-                                </div>
-                            {:else if pageHistoryItemViewError}
-                                <div class="page-history-message">
-                                    Could not load this history item.
-                                </div>
-                            {:else if activePage.type === 'Table'}
-                                <TableHistoryPreview
-                                    pageContent={pageHistoryItemViewPageContent}
-                                    pageContentOlder={pageHistoryItemViewPageContentOlder}
-                                    hasOlder={pageHistoryVersions.at(-1)?.id !==
-                                        activePageHistoryItem.id}
-                                />
-                            {:else}
-                                <FlatPageHistoryPreview
-                                    pageContent={pageHistoryItemViewPageContent}
-                                    pageContentOlder={pageHistoryItemViewPageContentOlder}
-                                    pageType={activePage.type}
-                                    style="font-size: {activePage.font_size ||
-                                        '14'}{activePage.font_size_unit ||
-                                        'px'}; font-family: {activePage.font ||
-                                        'Ubuntu'}"
-                                />
-                            {/if}
-                        {/if}
-                        {#if activePage.type === 'Spreadsheet'}
-                            <Spreadsheet
-                                bind:pageContentOverride={
-                                    pageHistoryItemViewPageContent
-                                }
-                            ></Spreadsheet>
-                        {/if}
-                        {#if activePage.type === 'SpreadsheetV2'}
-                            {#key pageHistoryItemViewPageContent}
-                                <SpreadsheetV2
-                                    bind:pageContentOverride={
-                                        pageHistoryItemViewPageContent
-                                    }
-                                    viewOnly={true}
-                                ></SpreadsheetV2>
-                            {/key}
-                        {/if}
-                        {#if activePage.type === 'DrawIO'}
-                            {#key pageHistoryItemViewPageContent}
-                                <DrawIO
-                                    bind:pageContentOverride={
-                                        pageHistoryItemViewPageContent
-                                    }
-                                ></DrawIO>
-                            {/key}
-                        {/if}
-                        {#if activePage.type === 'Excalidraw'}
-                            {#key pageHistoryItemViewPageContent}
-                                <Excalidraw
-                                    bind:pageContentOverride={
-                                        pageHistoryItemViewPageContent
-                                    }
-                                    viewOnly={true}
-                                ></Excalidraw>
-                            {/key}
-                        {/if}
-                        {#if activePage.type === 'MiniApp'}
-                            <MiniApp
-                                bind:pageContentOverride={
-                                    pageHistoryItemViewPageContent
-                                }
-                            ></MiniApp>
-                        {/if}
-                        {#if activePage.type === 'VersatileCalculator'}
-                            <VersatileCalculator
-                                bind:pageContentOverride={
-                                    pageHistoryItemViewPageContent
-                                }
-                            ></VersatileCalculator>
-                        {/if}
-                        {#if activePage.type === 'TaskList'}
-                            <TaskList
-                                bind:pageContentOverride={
-                                    pageHistoryItemViewPageContent
-                                }
-                                viewOnly={true}
-                            ></TaskList>
-                        {/if}
+                        <PageHistoryPreview
+                            page={activePage}
+                            content={pageHistoryItemViewPageContent}
+                            contentOlder={pageHistoryItemViewPageContentOlder}
+                            hasOlder={pageHistoryVersions.at(-1)?.id !==
+                                activePageHistoryItem.id}
+                            loading={pageHistoryItemViewLoading}
+                            failed={pageHistoryItemViewError}
+                        />
                     </div>
                 {/if}
             </div>
@@ -700,7 +748,50 @@ $: if ((activePage?.id ?? null) !== lastActivePageId) {
         </Modal>
     {/if}
 
-    {#if showPageStylesModal}
+    {#if showPageStylesModal && $phoneFrame}
+        <PhoneSheet label="Page Styles" onClose={() => (showPageStylesModal = false)}>
+            <div class="head">
+                <strong>Page Styles</strong>
+                <button type="button" aria-label="Close" on:click={() => (showPageStylesModal = false)}
+                    ><Icon name="close" /></button
+                >
+            </div>
+            <form on:submit|preventDefault={savePhoneStyles}>
+                <div class="cardform">
+                    <label>
+                        <span>Font</span>
+                        <select class="input" bind:value={pageStyles.font} required>
+                            {#each PAGE_FONTS as font}<option>{font}</option>{/each}
+                        </select>
+                    </label>
+                    <div class="two">
+                        <label>
+                            <span>Font Size</span>
+                            <input
+                                class="input"
+                                type="text"
+                                inputmode="numeric"
+                                pattern="[0-9]+"
+                                bind:value={pageStyles.fontSize}
+                                required
+                            />
+                        </label>
+                        <label>
+                            <span>Unit</span>
+                            <select class="input" bind:value={pageStyles.fontSizeUnit} required>
+                                {#each FONT_SIZE_UNITS as unit}<option>{unit}</option>{/each}
+                            </select>
+                        </label>
+                    </div>
+                </div>
+                <div class="foot">
+                    <button type="button" on:click={resetPhoneStyles}>Reset to default</button>
+                    <span></span>
+                    <button class="btn" disabled={!/^[0-9]+$/.test(pageStyles.fontSize)}>Save Styles</button>
+                </div>
+            </form>
+        </PhoneSheet>
+    {:else if showPageStylesModal}
         <Modal on:close-modal={() => (showPageStylesModal = false)}>
             <h2 class="heading">Page Styles</h2>
             <form on:submit|preventDefault={savePageStyles}>
@@ -713,11 +804,7 @@ $: if ((activePage?.id ?? null) !== lastActivePageId) {
                                 bind:value={pageStyles.font}
                                 required
                             >
-                                <option>Ubuntu</option>
-                                <option>Courier Prime</option>
-                                <option>Roboto Mono</option>
-                                <option>Roboto Slab</option>
-                                <option>Roboto</option>
+                                {#each PAGE_FONTS as font}<option>{font}</option>{/each}
                             </select>
                         </div>
                     </label>
@@ -739,10 +826,7 @@ $: if ((activePage?.id ?? null) !== lastActivePageId) {
                                 bind:value={pageStyles.fontSizeUnit}
                                 required
                             >
-                                <option>px</option>
-                                <option>em</option>
-                                <option>rem</option>
-                                <option>%</option>
+                                {#each FONT_SIZE_UNITS as unit}<option>{unit}</option>{/each}
                             </select>
                         </div>
                     </label>

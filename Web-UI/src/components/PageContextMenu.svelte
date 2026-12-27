@@ -1,5 +1,5 @@
 <script>
-import { showAlert, showConfirm, showPrompt } from '../helpers/dialogs.js'
+import { arrived, showAlert, showConfirm, showPrompt } from '../helpers/dialogs.js'
 export let pageItemContextMenu
 export let fetchPages
 export let pages
@@ -8,15 +8,19 @@ export let notebooks
 export let pageGroupId = null
 export let favoritesPageId = null
 export let hasOpenModal = false
+// False for the phone's list of pages, whose menu is for any page in it.
+export let forOpenPage = true
 
 import fetchPlus from '../helpers/fetchPlus.js'
 import {
     addPageToFavorites,
     removePageFromFavorites,
 } from '../helpers/favorites.js'
+import { getContext, onDestroy } from 'svelte'
 import Portal from './Portal.svelte'
 import Modal from './Modal.svelte'
 import { eventStore } from '../stores.js'
+import { PAGE_DEPTH, offerPageMenu, phoneFrame } from '../helpers/phoneFrame.js'
 import { clickOutside } from '../actions/clickOutside.js'
 
 let showMovePageModal = false
@@ -36,20 +40,18 @@ $: hasOpenModal = showMovePageModal || showAddToFavoritesModal || showManageFavo
 
 // The menu closes on any click outside it, a dialog's buttons included. So each
 // action below takes the page the menu pointed at, closes the menu, and only
-// then opens a dialog.
-function takeMenuPage() {
-    const target = pageItemContextMenu.page
+// then opens a dialog. On a phone the same actions are in a sheet instead.
+function closeMenu() {
     pageItemContextMenu.page = null
-    return target
 }
 
 const passwordPrompt = (message) => showPrompt(message, '', { type: 'password' })
 
-async function renamePage() {
-    const target = takeMenuPage()
+async function renamePage(target) {
+    closeMenu()
     const newName = await showPrompt('Page name:', target.name)
     if (newName && newName.trim()) {
-        fetchPlus.put(`/pages/name/${target.id}`, { pageName: newName.trim() })
+        await fetchPlus.put(`/pages/name/${target.id}`, { pageName: newName.trim() })
         target.name = newName.trim()
         if (activePage.id === target.id) {
             activePage.name = newName.trim()
@@ -58,54 +60,54 @@ async function renamePage() {
     }
 }
 
-async function toggleHideTitle() {
-    const newHideTitle = !pageItemContextMenu.page.hide_title
-    await fetchPlus.put(`/pages/hide-title/${pageItemContextMenu.page.id}`, { hideTitle: newHideTitle })
-    pageItemContextMenu.page.hide_title = newHideTitle
-    if (activePage.id === pageItemContextMenu.page.id) {
+async function toggleHideTitle(target) {
+    const newHideTitle = !target.hide_title
+    await fetchPlus.put(`/pages/hide-title/${target.id}`, { hideTitle: newHideTitle })
+    target.hide_title = newHideTitle
+    if (activePage.id === target.id) {
         activePage.hide_title = newHideTitle
     }
-    pageItemContextMenu.page = null
+    closeMenu()
 }
 
-function openPageNewTab() {
-    window.open(`/page/${pageItemContextMenu.page.id}`)
-    pageItemContextMenu.page = null
+function openPageNewTab(target) {
+    window.open(`/page/${target.id}`)
+    closeMenu()
 }
 
-function pageMakeViewOnly() {
-    fetchPlus.put(`/pages/view-only/${pageItemContextMenu.page.id}`, {
+async function pageMakeViewOnly(target) {
+    await fetchPlus.put(`/pages/view-only/${target.id}`, {
         viewOnly: true,
     })
 
-    pageItemContextMenu.page.view_only = true
+    target.view_only = true
 
-    if (activePage.id === pageItemContextMenu.page.id) {
+    if (activePage.id === target.id) {
         activePage.view_only = true
     }
 
-    pageItemContextMenu.page = null
+    closeMenu()
 }
 
-function pageEnableEdits() {
-    fetchPlus.put(`/pages/view-only/${pageItemContextMenu.page.id}`, {
+async function pageEnableEdits(target) {
+    await fetchPlus.put(`/pages/view-only/${target.id}`, {
         viewOnly: false,
     })
 
-    pageItemContextMenu.page.view_only = false
+    target.view_only = false
 
-    if (activePage.id === pageItemContextMenu.page.id) {
+    if (activePage.id === target.id) {
         activePage.view_only = false
     }
 
-    pageItemContextMenu.page = null
+    closeMenu()
 }
 
-async function duplicatePage() {
-    await fetchPlus.post(`/duplicate-page/${pageItemContextMenu.page.id}`, {
-        pageGroupId,
+async function duplicatePage(target) {
+    await fetchPlus.post(`/duplicate-page/${target.id}`, {
+        pageGroupId: pageGroupId ?? target.parent_id ?? null,
     })
-    pageItemContextMenu.page = null
+    closeMenu()
     if (pageGroupId) {
         fetchPages(pageGroupId)
     } else {
@@ -113,8 +115,8 @@ async function duplicatePage() {
     }
 }
 
-async function removeFromFavorites() {
-    const target = takeMenuPage()
+async function removeFromFavorites(target) {
+    closeMenu()
     if (await showConfirm('Are you sure you want to remove this page from favorites?', { confirmLabel: 'Remove' })) {
         await removePageFromFavorites(favoritesPageId, target.id)
 
@@ -137,21 +139,21 @@ async function removeFromFavorites() {
     }
 }
 
-async function startAddToFavorites() {
+async function startAddToFavorites(target) {
     // Store the page to add
-    pageToAddToFavorites = pageItemContextMenu.page
+    pageToAddToFavorites = target
 
     // Fetch all Favorites pages for the user (across all sections)
     favoritesPagesForAddModal = await fetchPlus.get('/favorites-pages')
 
     if (favoritesPagesForAddModal.length === 0) {
         showAlert('No favorites pages found. Create a Favorites page first.')
-        pageItemContextMenu.page = null
+        closeMenu()
         return
     }
 
     showAddToFavoritesModal = true
-    pageItemContextMenu.page = null
+    closeMenu()
 }
 
 async function addToFavorites(favoritesPage) {
@@ -168,9 +170,9 @@ async function addToFavorites(favoritesPage) {
     pageToAddToFavorites = null
 }
 
-async function startManageFavorites() {
+async function startManageFavorites(target) {
     // Store the page to manage
-    pageToManageFavorites = pageItemContextMenu.page
+    pageToManageFavorites = target
 
     // Fetch all Favorites pages
     const allFavoritesPages = await fetchPlus.get('/favorites-pages')
@@ -184,13 +186,13 @@ async function startManageFavorites() {
             : { pageRefs: [] }
         const pageRefs = parsedContent.pageRefs || []
 
-        if (pageRefs.includes(pageItemContextMenu.page.id)) {
+        if (pageRefs.includes(target.id)) {
             favoritesContainingPage.push(favPage)
         }
     }
 
     showManageFavoritesModal = true
-    pageItemContextMenu.page = null
+    closeMenu()
 }
 
 async function removeFromFavoritesPage(favoritesPage) {
@@ -214,14 +216,14 @@ async function removeFromFavoritesPage(favoritesPage) {
         pageToManageFavorites = null
     }
 }
-function startMovePage() {
-    showMovePageModalData = JSON.parse(JSON.stringify(pageItemContextMenu.page))
+function startMovePage(target) {
+    showMovePageModalData = JSON.parse(JSON.stringify(target))
     showMovePageModalSelectedNotebook = {
         sections: [],
     }
     showMovePageModalSelectedSectionId = null
     showMovePageModal = true
-    pageItemContextMenu.page = null
+    closeMenu()
 }
 
 async function movePage() {
@@ -255,6 +257,10 @@ async function movePage() {
                 pageGroupId,
             },
         })
+        // From the phone's search the group it leaves can be the open one.
+        if ($phoneFrame && existingPageGroupId) {
+            eventStore.set({ event: 'pageInPageGroupChanged', data: { pageGroupId: existingPageGroupId } })
+        }
     } else {
         eventStore.set({
             event: 'pageMovedToSection',
@@ -286,10 +292,10 @@ async function movePage() {
     showMovePageModal = false
 }
 
-async function deletePage() {
-    const target = takeMenuPage()
+async function deletePage(target) {
+    closeMenu()
     if (await showConfirm('Are you sure you want to delete this page?', { confirmLabel: 'Delete', danger: true })) {
-        fetchPlus.delete(`/pages/${target.id}`)
+        await fetchPlus.delete(`/pages/${target.id}`)
         pages = pages.filter((page) => page.id !== target.id)
 
         if (activePage.id === target.id) {
@@ -318,8 +324,8 @@ async function deletePage() {
 
 // In each password action, cancelling a prompt (null) stops quietly. An empty
 // answer is told off, as before.
-async function passwordProtect() {
-    const target = takeMenuPage()
+async function passwordProtect(target) {
+    closeMenu()
     let password = await passwordPrompt('Password:')
     if (password === null) return
     let passwordConfirm = await passwordPrompt('Password Confirm:')
@@ -347,8 +353,8 @@ async function passwordProtect() {
     }
 }
 
-async function unlockPage() {
-    const target = takeMenuPage()
+async function unlockPage(target) {
+    closeMenu()
     let password = await passwordPrompt('Password:')
     if (password === null) return
 
@@ -372,8 +378,8 @@ async function unlockPage() {
     }
 }
 
-async function changePagePassword() {
-    const target = takeMenuPage()
+async function changePagePassword(target) {
+    closeMenu()
     let currentPassword = await passwordPrompt('Current Password:')
     if (currentPassword === null) return
 
@@ -414,8 +420,8 @@ async function changePagePassword() {
     }
 }
 
-async function removePagePassword() {
-    const target = takeMenuPage()
+async function removePagePassword(target) {
+    closeMenu()
     let password = await passwordPrompt('Password:')
     if (password === null) return
 
@@ -452,6 +458,47 @@ async function fetchPageGroupsForSectionId() {
 }
 
 $: fetchPageGroupsForSectionId(showMovePageModalSelectedSectionId)
+
+/** What can be done with `page`, as `{ text, run, danger }`. `run` takes the page. */
+export function menuItems(page) {
+    if (page.locked !== false) return [{ text: 'Unlock Page', run: unlockPage }]
+    return [
+        { text: 'Open page in a new tab', run: openPageNewTab },
+        { text: 'Rename page', run: renamePage },
+        { text: page.hide_title ? 'Show Title' : 'Hide Title', run: toggleHideTitle },
+        page.view_only === false
+            ? { text: 'Make view only', run: pageMakeViewOnly }
+            : { text: 'Enable Edits', run: pageEnableEdits },
+        ...(page.password_exists === false
+            ? [{ text: 'Password Protect', run: passwordProtect }]
+            : [
+                  { text: 'Change Password', run: changePagePassword },
+                  { text: 'Remove Password', run: removePagePassword },
+              ]),
+        ...(favoritesPageId !== null
+            ? [{ text: 'Remove from Favorites', run: removeFromFavorites }]
+            : [
+                  { text: 'Duplicate page', run: duplicatePage },
+                  ...(page.type !== 'Favorites'
+                      ? [
+                            { text: 'Add to Favorites', run: startAddToFavorites },
+                            { text: 'Manage Favorites', run: startManageFavorites },
+                        ]
+                      : []),
+                  { text: 'Move page', run: startMovePage },
+                  { text: 'Delete page', run: deletePage, danger: true },
+              ]),
+    ]
+}
+
+// On a phone the open page's menu is behind the ⋯ button.
+const depth = getContext(PAGE_DEPTH) ?? 0
+const owner = {}
+$: offerPageMenu(
+    owner,
+    $phoneFrame && forOpenPage && activePage ? { depth, page: activePage, items: menuItems(activePage) } : null,
+)
+onDestroy(() => offerPageMenu(owner, null))
 </script>
 
 <Portal>
@@ -461,41 +508,9 @@ $: fetchPageGroupsForSectionId(showMovePageModalSelectedSectionId)
             style="left: {pageItemContextMenu.left}px; top: {pageItemContextMenu.top}px"
             use:clickOutside={() => (pageItemContextMenu.page = null)}
         >
-            {#if pageItemContextMenu.page.locked === false}
-                <div on:click={openPageNewTab}>Open page in a new tab</div>
-                <div on:click={renamePage}>Rename page</div>
-                <div on:click={toggleHideTitle}>{pageItemContextMenu.page.hide_title ? 'Show Title' : 'Hide Title'}</div>
-                {#if pageItemContextMenu.page.view_only === false}
-                    <div on:click={pageMakeViewOnly}>Make view only</div>
-                {:else}
-                    <div on:click={pageEnableEdits}>Enable Edits</div>
-                {/if}
-                {#if pageItemContextMenu.page.password_exists === false}
-                    <div on:click={passwordProtect}>Password Protect</div>
-                {:else}
-                    <div on:click={changePagePassword}>Change Password</div>
-                    <div on:click={removePagePassword}>Remove Password</div>
-                {/if}
-                {#if favoritesPageId !== null}
-                    <div on:click={removeFromFavorites}>
-                        Remove from Favorites
-                    </div>
-                {:else}
-                    <div on:click={duplicatePage}>Duplicate page</div>
-                    {#if pageItemContextMenu.page.type !== 'Favorites'}
-                        <div on:click={startAddToFavorites}>
-                            Add to Favorites
-                        </div>
-                        <div on:click={startManageFavorites}>
-                            Manage Favorites
-                        </div>
-                    {/if}
-                    <div on:click={startMovePage}>Move page</div>
-                    <div on:click={deletePage}>Delete page</div>
-                {/if}
-            {:else}
-                <div on:click={unlockPage}>Unlock Page</div>
-            {/if}
+            {#each menuItems(pageItemContextMenu.page) as { text, run }}
+                <div on:click={() => run(pageItemContextMenu.page)}>{text}</div>
+            {/each}
         </div>
     {/if}
 
@@ -508,7 +523,7 @@ $: fetchPageGroupsForSectionId(showMovePageModalSelectedSectionId)
                     {#each favoritesPagesForAddModal as favoritesPage}
                         <div
                             style="padding: 0.5rem; cursor: pointer; border: 1px solid #ccc; margin-bottom: 0.25rem;"
-                            on:click={() => addToFavorites(favoritesPage)}
+                            on:click={() => arrived(addToFavorites(favoritesPage))}
                         >
                             {favoritesPage.name}
                         </div>
@@ -538,7 +553,7 @@ $: fetchPageGroupsForSectionId(showMovePageModalSelectedSectionId)
                                 <button
                                     class="btn-sm"
                                     on:click={() =>
-                                        removeFromFavoritesPage(favoritesPage)}
+                                        arrived(removeFromFavoritesPage(favoritesPage))}
                                 >
                                     Remove
                                 </button>
@@ -555,7 +570,7 @@ $: fetchPageGroupsForSectionId(showMovePageModalSelectedSectionId)
     {#if showMovePageModal}
         <Modal on:close-modal={() => (showMovePageModal = false)}>
             <h2 class="heading">Move Page</h2>
-            <form on:submit|preventDefault={movePage}>
+            <form on:submit|preventDefault={() => arrived(movePage())}>
                 <div>
                     Selected Page:
                     <div style="font-weight: bold">

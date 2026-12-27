@@ -1,10 +1,15 @@
 <script>
-import { createEventDispatcher } from 'svelte'
+import { createEventDispatcher, onDestroy } from 'svelte'
+import { get } from 'svelte/store'
 import fetchPlus from '../helpers/fetchPlus.js'
+import { onPhoneBack } from '../helpers/phoneBack.js'
+import { phoneFrame } from '../helpers/phoneFrame.js'
 
 export let pageId = null
 
 const dispatch = createEventDispatcher()
+
+if (get(phoneFrame)) onDestroy(onPhoneBack(() => dispatch('close')))
 
 let links = []
 let backlinks = []

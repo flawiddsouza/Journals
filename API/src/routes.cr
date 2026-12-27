@@ -1641,71 +1641,93 @@ get "/uploads/images/:file_name" do |env|
   end
 end
 
+# Names, or with searchContent what the pages say. A caller that sends only
+# those two gets ten matches for the query as one phrase. With `anyOrder` every
+# word must match, in any order and from the start of a word in a page's text,
+# `limit` asks for more matches, and those in `firstSectionId` come first, so a
+# limit never cuts off the section on screen.
 post "/pages/search" do |env|
   query = env.params.json["query"].as(String)
   search_content = env.params.json["searchContent"]?.try(&.as(Bool)) || false
+  any_order = env.params.json["anyOrder"]?.try(&.as(Bool)) || false
+  limit = (env.params.json["limit"]?.try(&.as(Int64)) || 10_i64).clamp(1_i64, 200_i64)
+  first_section_id = env.params.json["firstSectionId"]?.try(&.as?(Int64)) || 0_i64
 
-  if search_content
-    # Escape query for FTS5: wrap in quotes and escape internal quotes
-    fts_query = "\"#{query.gsub("\"", "\"\"")}\""
-    pages = db.query_all("
-      SELECT
-        pages.id,
-        CASE WHEN pages.parent_id IS NOT NULL THEN page_group.name || ' > ' || pages.name ELSE pages.name END as name,
-        pages.section_id,
-        sections.notebook_id,
-        sections.name as section_name,
-        notebooks.name as notebook_name,
-        notebooks.profile_id,
-        snippet(pages_fts, -1, '<mark>', '</mark>', '...', 32) as snippet
-      FROM pages_fts
-      JOIN pages ON pages.id = pages_fts.rowid
-      JOIN sections ON sections.id = pages.section_id
-      JOIN notebooks ON notebooks.id = sections.notebook_id
-      LEFT JOIN pages AS page_group ON page_group.id = pages.parent_id
-      WHERE pages_fts MATCH ? AND pages.user_id = ? AND pages.deleted_at IS NULL
-      ORDER BY rank
-      LIMIT 10
-    ", fts_query, env.auth_id, as: {
-      id: Int64,
-      name: String,
-      section_id: Int64,
-      notebook_id: Int64,
-      section_name: String,
-      notebook_name: String,
-      profile_id: Int64 | Nil,
-      snippet: String
-    })
-  else
-    pages = db.query_all("
-      SELECT
-        pages.id,
-        CASE WHEN pages.parent_id IS NOT NULL THEN page_group.name || ' > ' || pages.name ELSE pages.name END as name,
-        pages.section_id,
-        sections.notebook_id,
-        sections.name as section_name,
-        notebooks.name as notebook_name,
-        notebooks.profile_id
-      FROM pages
-      JOIN sections ON sections.id = pages.section_id
-      JOIN notebooks ON notebooks.id = sections.notebook_id
-      LEFT JOIN pages AS page_group ON page_group.id = pages.parent_id
-      WHERE pages.user_id = ? AND pages.deleted_at IS NULL
-      AND CASE WHEN pages.parent_id IS NOT NULL THEN page_group.name || ' > ' || pages.name ELSE pages.name END LIKE ?
-      ORDER BY name
-      LIMIT 10
-    ", env.auth_id, "%#{query}%", as: {
-      id: Int64,
-      name: String,
-      section_id: Int64,
-      notebook_id: Int64,
-      section_name: String,
-      notebook_name: String,
-      profile_id: Int64 | Nil
-    })
+  terms = any_order ? query.split : [query]
+  if terms.empty?
+    env.response.content_type = "application/json"
+    next "[]"
   end
 
+  result = {
+    id: Int64,
+    name: String,
+    type: String,
+    parent_id: Int64 | Nil,
+    parent_name: String | Nil,
+    section_id: Int64,
+    notebook_id: Int64,
+    section_name: String,
+    notebook_name: String,
+    profile_id: Int64 | Nil,
+    locked: Bool,
+  }
+  columns = "
+    pages.id,
+    CASE WHEN pages.parent_id IS NOT NULL THEN page_group.name || ' > ' || pages.name ELSE pages.name END as name,
+    pages.type,
+    pages.parent_id,
+    page_group.name as parent_name,
+    pages.section_id,
+    sections.notebook_id,
+    sections.name as section_name,
+    notebooks.name as notebook_name,
+    notebooks.profile_id,
+    (pages.password IS NOT NULL) as locked
+  "
+  joins = "
+    JOIN sections ON sections.id = pages.section_id
+    JOIN notebooks ON notebooks.id = sections.notebook_id
+    LEFT JOIN pages AS page_group ON page_group.id = pages.parent_id
+  "
+
   env.response.content_type = "application/json"
+
+  if search_content
+    # A term with no letter or digit, such as a lone dash, is not in the index.
+    terms = terms.select { |term| term.each_char.any?(&.alphanumeric?) } if any_order
+    next "[]" if terms.empty?
+
+    # Escape query for FTS5: wrap in quotes and escape internal quotes
+    fts_query = terms.map { |term| "\"#{term.gsub("\"", "\"\"")}\"#{any_order ? "*" : ""}" }.join(" ")
+    pages = db.query_all("
+      SELECT #{columns}, snippet(pages_fts, -1, '<mark>', '</mark>', '...', 32) as snippet
+      FROM pages_fts
+      JOIN pages ON pages.id = pages_fts.rowid
+      #{joins}
+      WHERE pages_fts MATCH ? AND pages.user_id = ? AND pages.deleted_at IS NULL
+      ORDER BY (pages.section_id = ?) DESC, rank
+      LIMIT ?
+    ", fts_query, env.auth_id, first_section_id, limit, as: result.merge({snippet: String}))
+    next pages.to_json
+  end
+
+  # The wildcards of LIKE are ordinary characters in a page name.
+  likes = terms.map { |term| any_order ? term.gsub(/[\\%_]/) { |character| "\\#{character}" } : term }
+  args = [] of DB::Any
+  args << env.auth_id
+  likes.each { |term| args << "%#{term}%" }
+  args << first_section_id << (any_order ? "#{likes.first}%" : "%") << limit
+  pages = db.query_all("
+    SELECT #{columns}
+    FROM pages
+    #{joins}
+    WHERE pages.user_id = ? AND pages.deleted_at IS NULL
+    #{likes.map { "AND CASE WHEN pages.parent_id IS NOT NULL THEN page_group.name || ' > ' || pages.name ELSE pages.name END LIKE ?#{any_order ? " ESCAPE '\\'" : ""}" }.join(" ")}
+    ORDER BY (pages.section_id = ?) DESC, pages.name LIKE ? DESC, name
+    LIMIT ?
+  ", args: args, as: result)
+
   pages.to_json
 end
 

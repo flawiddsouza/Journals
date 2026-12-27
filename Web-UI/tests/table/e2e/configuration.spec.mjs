@@ -286,6 +286,8 @@ test('desktop keeps the column grid and separates the toolbar from the rows', as
 }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await openConfiguration(page)
+    // The buttons change height when the web font arrives.
+    await page.evaluate(() => document.fonts.ready)
     expect(
         await page
             .locator('.config-table')

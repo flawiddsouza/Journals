@@ -382,6 +382,29 @@ async function checks(base: string, api: string) {
     // The snippet is the page as it reads: no <div> from the stored HTML, and
     // no marker round the match, which would be markup in every line written back.
     ok('search_pages finds a page by what it says, and the snippet is what the page says', said.data?.pages?.[0]?.id === id && said.data.pages[0].snippet === 'the okapi budget is late', said.raw)
+    // Words in any order, from the start of a word, and nothing when one of them is missing.
+    const mixed = await call(T, 'search_pages', { query: 'zebra quarterly' })
+    ok('search_pages takes the words in any order', mixed.data?.pages?.[0]?.id === id, mixed.raw)
+    const mixedText = await call(T, 'search_pages', { query: 'budg okapi', text: true })
+    ok('search_pages by text takes words in any order, from their start', mixedText.data?.pages?.[0]?.id === id, mixedText.raw)
+    ok('search_pages needs every word', (await call(T, 'search_pages', { query: 'zebra giraffe' })).data?.pages?.length === 0 && (await call(T, 'search_pages', { query: 'okapi giraffe', text: true })).data?.pages?.length === 0)
+    ok('search_pages stops at limit', (await call(T, 'search_pages', { query: 'e' })).data?.pages?.length > 1 && (await call(T, 'search_pages', { query: 'e', limit: 1 })).data?.pages?.length === 1)
+
+    // The API itself, as the app calls it. A caller that sends no more than an
+    // older app does keeps the phrase and the ten matches.
+    const search = (body: Record<string, unknown>, token = jwt) => json(token, 'POST', '/pages/search', body)
+    const phrase = await search({ query: 'zebra quarterly', searchContent: false })
+    ok('an older caller still searches the phrase', phrase.length === 0, phrase)
+    const marked = await json(jwt, 'POST', '/pages', { sectionId: sec2, pageType: 'FlatPage', pageName: '100% zebra_crossing', pageParentId: null })
+    for (let i = 0; i < 12; i++) await json(jwt, 'POST', '/pages', { sectionId: sec2, pageType: 'FlatPage', pageName: `Many ${i}`, pageParentId: null })
+    ok('an older caller still gets ten', (await search({ query: 'Many', searchContent: false })).length === 10)
+    ok('limit gives more than ten', (await search({ query: 'Many', searchContent: false, anyOrder: true, limit: 100 })).length === 12)
+    const percent = await search({ query: '100% zebra_', anyOrder: true, limit: 100 })
+    ok('% and _ are ordinary characters', percent.length === 1 && percent[0].id === marked.insertedRowId && (await search({ query: '%', anyOrder: true, limit: 100 })).length === 1, percent)
+    const nearFirst = await search({ query: 'zebra', anyOrder: true, limit: 1, firstSectionId: sec2 })
+    ok('the section on screen comes first', nearFirst.length === 1 && nearFirst[0].id === marked.insertedRowId, nearFirst)
+    ok('no words find nothing', (await search({ query: '  ', anyOrder: true })).length === 0 && (await search({ query: '-', anyOrder: true, searchContent: true })).length === 0)
+
     ok("search_pages never reaches another user's pages", ((await call(T, 'search_pages', { query: 'Private' })).data?.pages ?? []).length === 0)
 
     ok('rename_page without write scope refused', (await call(roTok.access_token, 'rename_page', { page: id, name: 'x' })).err)

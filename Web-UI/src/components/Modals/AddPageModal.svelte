@@ -1,7 +1,12 @@
 <script>
+import { onDestroy } from 'svelte'
 import fetchPlus from '../../helpers/fetchPlus.js'
 import { eventStore } from '../../stores.js'
+import { showAlert } from '../../helpers/dialogs.js'
+import { phoneFrame } from '../../helpers/phoneFrame.js'
 import Modal from '../Modal.svelte'
+import Icon, { pageTypeIcon } from '../phone/Icon.svelte'
+import PhoneSheet from '../phone/PhoneSheet.svelte'
 import { format } from 'date-fns'
 
 export let sectionId = null
@@ -13,6 +18,10 @@ export let setPages
 export let setActivePage
 export let onClose
 export let addPageToTop = false
+// For the phone: the name of the section or page group the page goes into, and
+// what opens the new page, which may be in another section than the open one.
+export let placeName = ''
+export let openPage = null
 
 let addPageSettings = {
     name: '',
@@ -133,11 +142,29 @@ const pageTypeGroups = [
 ]
 
 let adding = false
+let failed = false
+// On a phone the form can be closed while the page is still being made. The page
+// is then only listed: by now the person is doing something else.
+let closed = false
+onDestroy(() => (closed = $phoneFrame))
+
+function listOnly(page) {
+    if (page.parent_id) eventStore.set({ event: 'pageInPageGroupChanged', data: { pageGroupId: page.parent_id } })
+    eventStore.set({ event: 'pageAddedAfterClosing', data: { page } })
+    eventStore.set(null)
+}
+
+$: canJoinGroup = !pageGroupId && !['PageGroup', 'Favorites'].includes(addPageSettings.type)
+$: pageGroups = pages.filter((page) => page.type === 'PageGroup')
 
 async function handleAddPage() {
     adding = true
+    failed = false
     if (pageGroupId) {
         addPageSettings.parentId = pageGroupId
+    } else if (!canJoinGroup) {
+        // A group picked before the type was changed to one that goes in none.
+        addPageSettings.parentId = ''
     }
 
     let pageName = addPageSettings.name
@@ -147,12 +174,25 @@ async function handleAddPage() {
             ? Number(addPageSettings.parentId ?? null)
             : null
 
-    const response = await fetchPlus.post('/pages', {
-        sectionId,
-        pageName,
-        pageType,
-        pageParentId: pageParentId !== 0 ? pageParentId : null,
-    })
+    let response
+    try {
+        response = await fetchPlus.post('/pages', {
+            sectionId,
+            pageName,
+            pageType,
+            pageParentId: pageParentId !== 0 ? pageParentId : null,
+        })
+    } catch (failure) {
+        if (!$phoneFrame) throw failure
+        if (closed) {
+            showAlert(`The page "${pageName}" could not be created. Check your connection and try again.`)
+            return
+        }
+        // The form stays as it is, so nothing typed is lost.
+        adding = false
+        failed = true
+        return
+    }
 
     let pageObj = {
         id: response.insertedRowId,
@@ -175,7 +215,13 @@ async function handleAddPage() {
     }
 
     if (addPageSettings.parentId) {
-        if (!pageGroupId && addPageSettings.parentId !== activePage.id) {
+        if (closed) {
+            listOnly({ ...pageObj, parent_id: addPageSettings.parentId })
+            return
+        }
+        if (openPage) {
+            openPage({ ...pageObj, parent_id: addPageSettings.parentId })
+        } else if (!pageGroupId && addPageSettings.parentId !== activePage.id) {
             activePage = pages.find(
                 (page) => page.id === addPageSettings.parentId,
             )
@@ -207,7 +253,18 @@ async function handleAddPage() {
         }
     })
 
-    await fetchPlus.post('/pages/sort-order/update', pageIdsWithSortOrder)
+    try {
+        await fetchPlus.post('/pages/sort-order/update', pageIdsWithSortOrder)
+    } catch (failure) {
+        if (!$phoneFrame) throw failure
+        // The page is made. Trying again would make a second one.
+        showAlert('The page was added, but its place in the list could not be saved.')
+    }
+
+    if (closed) {
+        listOnly(pageObj)
+        return
+    }
 
     setPages([...pages])
     setActivePage(pageObj)
@@ -239,6 +296,58 @@ function handleAddPageInput(e) {
 }
 </script>
 
+{#if $phoneFrame}
+<PhoneSheet label="New page" full {onClose}>
+    <div class="head">
+        <strong>New page in {placeName}</strong>
+        <button type="button" aria-label="Close" on:click={onClose}><Icon name="close" /></button>
+    </div>
+    <div class="types">
+        {#each pageTypeGroups as group}
+            {#if !pageGroupId || group.name !== 'Navigate'}
+                <h3>{group.name}</h3>
+                {#each group.types as pageType}
+                    <label class:on={addPageSettings.type === pageType.value}>
+                        <input type="radio" name="pageType" value={pageType.value} bind:group={addPageSettings.type} />
+                        <i><Icon name={pageTypeIcon(pageType.value)} size={20} /></i>
+                        <span>
+                            <b>{pageType.name}</b>{#if pageType.badge}<em>{pageType.badge}</em>{/if}
+                            <small>{pageType.description}</small>
+                        </span>
+                        {#if addPageSettings.type === pageType.value}<Icon name="done" size={22} />{/if}
+                    </label>
+                {/each}
+            {/if}
+        {/each}
+        {#if canJoinGroup && pageGroups.length}
+            <h3 id="phone-page-group">Add to a page group</h3>
+            <select class="input" aria-labelledby="phone-page-group" bind:value={addPageSettings.parentId}>
+                <option value="">No page group</option>
+                {#each pageGroups as page (page.id)}
+                    <option value={page.id}>{page.name}</option>
+                {/each}
+            </select>
+        {/if}
+    </div>
+    {#if failed}
+        <p class="failed" role="alert">The page could not be created. Check your connection and try again.</p>
+    {/if}
+    <form class="foot" on:submit|preventDefault={handleAddPage}>
+        <input
+            class="input"
+            type="text"
+            placeholder="Page name"
+            aria-label="Page name"
+            enterkeyhint="done"
+            autocomplete="off"
+            bind:value={addPageSettings.name}
+            use:focus
+            on:keydown={handleAddPageInput}
+        />
+        <button class="btn" disabled={adding || !addPageSettings.name.trim()}>{adding ? 'Creating...' : 'Create page'}</button>
+    </form>
+</PhoneSheet>
+{:else}
 <Modal width="min(720px, calc(100vw - 32px))" on:close-modal={onClose}>
     <form class="add-page-form" on:submit|preventDefault={handleAddPage}>
         <header class="modal-header">
@@ -331,7 +440,7 @@ function handleAddPageInput(e) {
                 </div>
             </fieldset>
 
-            {#if addPageSettings.type !== 'PageGroup' && addPageSettings.type !== 'Favorites' && !pageGroupId}
+            {#if canJoinGroup}
                 <label class="field-label page-group-label" for="new-page-group"
                     >Add to a page group</label
                 >
@@ -341,10 +450,8 @@ function handleAddPageInput(e) {
                     bind:value={addPageSettings.parentId}
                 >
                     <option value="">No page group</option>
-                    {#each pages as page (page.id)}
-                        {#if page.type === 'PageGroup'}
-                            <option value={page.id}>{page.name}</option>
-                        {/if}
+                    {#each pageGroups as page (page.id)}
+                        <option value={page.id}>{page.name}</option>
                     {/each}
                 </select>
             {/if}
@@ -360,6 +467,7 @@ function handleAddPageInput(e) {
         </footer>
     </form>
 </Modal>
+{/if}
 
 <style>
 .add-page-form {

@@ -1,0 +1,1012 @@
+/* The phone layout: the bar at the bottom, the sheets it opens and how a page
+ * sits above it. Everything is under .phone-frame on <html>, which Frame.svelte
+ * sets, so the desktop and the page on its own at /page/<id> have none of it.
+ * The colours are the theme's own, and those here are mixed from them.
+ *
+ * :not(#_) matches always and outweighs the components' own styles, whose
+ * classes Svelte repeats for as many as a component's longest selector has. */
+html.phone-frame {
+    --line: color-mix(in srgb, var(--color-section) 10%, var(--bg-center));
+    --line-strong: color-mix(in srgb, var(--color-section) 22%, var(--bg-center));
+    --line-field: color-mix(in srgb, var(--color-section) 48%, var(--bg-center));
+    --quiet: color-mix(in srgb, var(--color-section) 74%, var(--bg-center));
+}
+
+html.phone-frame:not(#_) body {
+    height: var(--phone-height);
+    overflow: hidden;
+}
+
+/* ── THE PAGE ── */
+/* No fixed position here: it would keep a page's dialogs under the sheets. */
+html.phone-frame:not(#_) .frame {
+    position: relative;
+    top: var(--phone-top);
+    height: var(--phone-height);
+    grid-template-rows: minmax(0, 1fr) auto;
+}
+/* Hidden, not removed: the page's tools and their dialogs live in there. */
+html.phone-frame:not(#_) .journal-sidebar-hamburger,
+html.phone-frame:not(#_) .page-holder-nav {
+    display: none;
+}
+
+html.phone-frame:not(#_) .grid-wrapper.grid-wrapper {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+}
+
+html.phone-frame:not(#_) main.journal-page {
+    padding: 16px 16px 0;
+    overscroll-behavior: contain;
+}
+
+html.phone-frame:not(#_) main.journal-page:is(.PageType-RichText, .PageType-Spreadsheet, .PageType-SpreadsheetV2, .PageType-DrawIO, .PageType-Excalidraw, .PageType-MiniApp, .PageType-Kanban) {
+    padding: 0;
+}
+
+html.phone-frame:not(#_) h1.journal-page-title {
+    font-size: 24px;
+    line-height: 1.22;
+    overflow-wrap: anywhere;
+}
+
+html.phone-frame:not(#_) .page-title-wrapper time {
+    display: block;
+    margin-top: 4px;
+    font-size: 13px !important;
+    color: var(--quiet) !important;
+}
+
+html.phone-frame:not(#_) .journal-page-entries {
+    margin-right: 0;
+}
+
+html.phone-frame:not(#_) .recycle-bin {
+    min-height: 0;
+    overflow-y: auto;
+}
+
+html.phone-frame:not(#_) :is(.recycle-bin-header, .recycle-bin-empty-confirm) {
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+html.phone-frame:not(#_) .recycle-bin-empty-confirm {
+    width: 100%;
+}
+/* Wide enough to leave both buttons to the next line together */
+html.phone-frame:not(#_) .recycle-bin-empty-confirm input {
+    flex: 1 0 40%;
+}
+/* The whole name, with the buttons below it: beside them it was cut. */
+html.phone-frame:not(#_) .rb-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+}
+
+html.phone-frame:not(#_) .rb-name-row {
+    align-items: baseline;
+}
+
+html.phone-frame:not(#_) .rb-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+
+html.phone-frame:not(#_) .rb-meta {
+    overflow-wrap: anywhere;
+}
+
+/* Written pages: the whole page scrolls, title and all. */
+html.phone-frame:not(#_) main.journal-page:is(.PageType-FlatPage, .PageType-FlatPageV2) {
+    display: block !important;
+}
+
+html.phone-frame:not(#_) :is(.PageType-FlatPage, .PageType-FlatPageV2) > .journal-page-entries {
+    margin-top: 14px;
+    overflow: visible;
+}
+
+html.phone-frame:not(#_) :is(.PageType-FlatPage, .PageType-FlatPageV2) .page-container.page-container {
+    height: auto;
+    overflow: visible;
+    container-type: normal;
+    padding-bottom: 24vh;
+    line-height: 1.5;
+}
+
+html.phone-frame:not(#_) .PageType-FlatPageV2 .page-container.page-container > .ProseMirror {
+    padding-bottom: 0;
+}
+
+html.phone-frame:not(#_) .PageType-FlatPage .page-container.page-container::after {
+    height: 0;
+}
+
+/* A page group and Favorites: their pages' tabs on top, the open page below. */
+html.phone-frame:not(#_) main.journal-page:is(.PageType-PageGroup, .PageType-Favorites) {
+    padding: 0;
+    overflow: hidden !important;
+    grid-template-rows: minmax(0, 1fr) !important;
+}
+
+html.phone-frame:not(#_) main:is(.PageType-PageGroup, .PageType-Favorites) > .page-title-wrapper {
+    display: none;
+}
+
+html.phone-frame:not(#_) main:is(.PageType-PageGroup, .PageType-Favorites) > .journal-page-entries {
+    min-height: 0;
+    margin: 0;
+    overflow: hidden;
+}
+
+html.phone-frame:not(#_) .page-holder {
+    grid-template-rows: auto minmax(0, 1fr) !important;
+}
+/* With no pages yet its own name is the only one there is to show. */
+html.phone-frame:not(#_) main:has(> .journal-page-entries > .page-holder > .page-holder-empty) {
+    padding: 16px;
+    grid-template-rows: auto minmax(0, 1fr) !important;
+}
+
+html.phone-frame:not(#_) main:has(> .journal-page-entries > .page-holder > .page-holder-empty) > .page-title-wrapper {
+    display: block;
+    margin-bottom: 14px;
+}
+
+html.phone-frame:not(#_) .page-holder-empty ~ :is(.page-group-tab-bar, .favorites-tabs) {
+    display: none;
+}
+
+html.phone-frame:not(#_) .page-holder-empty[role='alert'] button {
+    display: block;
+    min-height: 44px;
+    margin-top: 12px;
+    padding: 0 18px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--color-pa-btn);
+    color: #fff;
+    font-family: inherit;
+    font-size: 15px;
+}
+
+html.phone-frame:not(#_) .page-group-tab-bar {
+    gap: 0;
+    margin: 0;
+    border-bottom: 1px solid var(--line-strong);
+}
+
+html.phone-frame:not(#_) :is(.page-group-tabs, .favorites-tabs) {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: 0;
+    margin: 0;
+    padding: 0;
+    overflow-x: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+}
+
+html.phone-frame:not(#_) .favorites-tabs {
+    border-bottom: 1px solid var(--line-strong);
+}
+
+html.phone-frame:not(#_) :is(.page-group-tab-bar .page-group-tabs, .page-holder .favorites-tabs) > a {
+    flex: none;
+    display: flex;
+    align-items: center;
+    min-height: 46px;
+    padding: 2px 12px 0;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: none;
+    color: var(--quiet);
+    font-size: 15px;
+    font-weight: 500;
+    white-space: nowrap;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+
+html.phone-frame:not(#_) :is(.page-group-tab-bar .page-group-tabs, .page-holder .favorites-tabs) > a.active {
+    border-bottom-color: var(--color-pa-btn);
+    color: var(--color-section);
+}
+
+html.phone-frame:not(#_) .page-group-tab-bar > button {
+    flex: none;
+    min-width: 46px;
+    min-height: 46px;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid var(--line);
+    border-radius: 0;
+    background: none;
+    font-size: 20px;
+}
+
+/* ── THE BAR ── */
+.phone-bar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 58px;
+    padding: 0 4px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-topbar);
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.phone-bar button {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--color-tb-link);
+    font-family: inherit;
+    cursor: pointer;
+}
+
+.phone-bar button.where {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 46px;
+    padding: 0 12px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--color-section) 6%, var(--bg-topbar));
+    text-align: left;
+}
+
+.phone-bar .where span {
+    flex: 1;
+    min-width: 0;
+    color: var(--color-section);
+}
+
+.phone-bar .where strong,
+.phone-bar .where small {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.phone-bar .where strong {
+    font-size: 15px;
+    font-weight: 500;
+}
+
+.phone-bar .where small {
+    margin-top: 1px;
+    font-size: 12px;
+    color: var(--quiet);
+}
+
+/* ── SHEETS ── */
+.phone-layer {
+    position: fixed;
+    top: var(--phone-top);
+    left: 0;
+    right: 0;
+    z-index: 10;
+    height: var(--phone-height);
+}
+/* Kept as it is under the sheet that was opened from it. */
+.phone-layer.covered {
+    visibility: hidden;
+}
+
+.phone-layer.over {
+    z-index: 14;
+}
+/* The app's own dialogs open over the sheets. */
+html.phone-frame:not(#_) .dialog-background {
+    z-index: 20;
+}
+
+html.phone-frame:not(#_) .modal-container {
+    z-index: 21;
+}
+
+.phone-bar button,
+.phone-layer button,
+.phone-layer a {
+    -webkit-tap-highlight-color: transparent;
+}
+
+.phone-layer button {
+    font-family: inherit;
+    color: inherit;
+    cursor: pointer;
+}
+
+.phone-bar button:disabled,
+.phone-layer button:disabled {
+    opacity: 0.3;
+    cursor: default;
+}
+
+.phone-layer .scrim {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(4px);
+}
+
+.phone-layer .sheet {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: calc(100% - 56px);
+    display: flex;
+    flex-direction: column;
+    border-radius: 16px 16px 0 0;
+    outline: 0;
+    background: var(--bg-center);
+    color: var(--color-section);
+    overflow: hidden;
+}
+
+.phone-layer .sheet.full {
+    top: 0;
+    max-height: none;
+    border-radius: 0;
+}
+
+.phone-layer .head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    min-height: 56px;
+    padding: 0 4px 0 16px;
+    border-bottom: 1px solid var(--line);
+}
+
+.phone-layer .head strong {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 18px;
+    font-weight: 500;
+}
+
+.phone-layer .foot {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 60px;
+    padding: 0 6px 0 10px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-topbar);
+}
+
+.phone-layer .foot span {
+    flex: 1;
+}
+
+.phone-layer .head button,
+.phone-layer .foot button {
+    flex: none;
+    min-width: 48px;
+    min-height: 44px;
+    display: grid;
+    place-items: center;
+    padding: 0 10px;
+    border: 0;
+    background: none;
+    color: var(--color-tb-link);
+    font-size: 15px;
+}
+
+.phone-layer .foot button.up {
+    display: flex;
+    padding: 0 10px 0 2px;
+    gap: 4px;
+}
+
+.phone-layer .foot button.btn {
+    margin: 0 4px;
+    padding: 0 18px;
+    border-radius: 10px;
+    background: var(--color-pa-btn);
+    color: #fff;
+}
+
+.phone-layer .btn:hover:not(:disabled) {
+    opacity: 1;
+}
+
+.phone-layer .input {
+    border: 1px solid var(--line-field);
+    border-radius: 10px;
+    background: var(--bg-center);
+    font-family: inherit;
+    font-size: 16px;
+}
+
+.phone-layer .input:focus {
+    border-color: var(--color-pa-btn);
+    outline: 0;
+    box-shadow: inset 0 0 0 1px var(--color-pa-btn);
+}
+
+.phone-layer .input::placeholder {
+    color: var(--quiet);
+    opacity: 1;
+}
+
+.phone-layer .input[type='search']::-webkit-search-cancel-button {
+    filter: grayscale(1);
+}
+
+.phone-layer .foot .input {
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+    padding: 0 14px;
+}
+
+.phone-layer button.danger {
+    color: var(--color-danger);
+}
+
+.phone-layer .none {
+    margin: 0;
+    padding: 16px 18px;
+    color: var(--quiet);
+    font-size: 15px;
+    line-height: 21px;
+}
+/* A short wait says nothing. */
+.phone-layer .late {
+    animation: phone-late 0.4s step-end;
+}
+
+@keyframes phone-late {
+    from {
+        visibility: hidden;
+    }
+}
+
+/* ── THE LIST OF PAGES AND SEARCH ── */
+.phone-layer .screen {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .phone-layer .screen.left {
+        animation: phone-from-left 0.2s ease-out;
+    }
+
+    .phone-layer .screen.right {
+        animation: phone-from-right 0.2s ease-out;
+    }
+}
+
+@keyframes phone-from-left {
+    from {
+        transform: translateX(-28%);
+        opacity: 0;
+    }
+}
+
+@keyframes phone-from-right {
+    from {
+        transform: translateX(28%);
+        opacity: 0;
+    }
+}
+
+.phone-layer .title {
+    flex: none;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 18px 4px 12px 18px;
+    border-bottom: 1px solid var(--line);
+}
+
+.phone-layer .title > :first-child {
+    flex: 1;
+    min-width: 0;
+}
+
+.phone-layer .title h2 {
+    margin: 0;
+    font-size: 25px;
+    font-weight: 700;
+    line-height: 30px;
+    overflow-wrap: anywhere;
+}
+
+.phone-layer .title small {
+    display: block;
+    margin-top: 3px;
+    font-size: 14px;
+    line-height: 18px;
+    color: var(--quiet);
+}
+
+.phone-layer .title button {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    margin-top: -8px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-tb-link);
+}
+
+.phone-layer .title label small {
+    margin: 0;
+}
+
+.phone-layer .title select {
+    display: block;
+    max-width: 100%;
+    /* As high as a finger, in the room of one line. */
+    height: 48px;
+    margin: -7px 0;
+    padding: 0 26px 0 0;
+    appearance: none;
+    border: 0;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.5'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") right center / 18px no-repeat;
+    color: var(--color-section);
+    font: 700 25px Ubuntu, sans-serif;
+    text-overflow: ellipsis;
+}
+
+.phone-layer .title select option {
+    background: var(--bg-center);
+    font-size: 16px;
+    font-weight: 400;
+}
+/* Smaller while searching, to leave the room to the results. */
+.phone-layer .filtering .title {
+    align-items: center;
+    padding: 8px 4px 8px 18px;
+}
+
+.phone-layer .filtering .title h2 {
+    font-size: 17px;
+    line-height: 24px;
+}
+
+.phone-layer .filtering .title small {
+    display: none;
+}
+
+.phone-layer .filtering .title button {
+    height: 40px;
+    margin: 0;
+}
+
+.phone-layer .list {
+    flex: 1;
+    min-height: 0;
+    padding: 4px 0 24px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.phone-layer .act {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    min-height: 49px;
+    padding: 0 16px 0 18px;
+    border: 0;
+    background: none;
+    color: var(--color-tb-link);
+    font-size: 16px;
+    text-align: left;
+}
+
+.phone-layer .nb {
+    display: flex;
+    align-items: center;
+    margin-top: 6px;
+}
+
+.phone-layer .nb > button {
+    flex: 1;
+    min-width: 0;
+    min-height: 46px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 0 0 14px;
+    border: 0;
+    background: none;
+    font-size: 17px;
+    font-weight: 700;
+    text-align: left;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.phone-layer .nb > button span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.phone-layer .nb > button.dots {
+    flex: none;
+    width: 52px;
+    justify-content: center;
+    padding: 0;
+    color: var(--color-tb-link);
+}
+
+.phone-layer .s {
+    position: relative;
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 16px 10px 42px;
+    border: 0;
+    background: none;
+    font-size: 16.5px;
+    line-height: 22px;
+    text-align: left;
+    overflow-wrap: anywhere;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.phone-layer .s.here {
+    font-weight: 700;
+}
+
+.phone-layer .s.here::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 4px;
+    border-radius: 0 3px 3px 0;
+    background: var(--color-pa-btn);
+}
+
+.phone-layer .tree .act {
+    margin-top: 8px;
+    padding-left: 12px;
+    gap: 10px;
+}
+
+.phone-layer .tree .none + .act {
+    margin-top: 0;
+    padding-left: 18px;
+}
+
+.phone-layer .content {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 48px;
+    padding: 0 16px;
+    border-top: 1px solid var(--line);
+    font-size: 15px;
+}
+
+.phone-layer .content input {
+    width: 21px;
+    height: 21px;
+    margin: 0;
+    accent-color: var(--color-pa-btn);
+}
+
+.phone-layer .bit {
+    display: block;
+    margin-top: 3px;
+    font-size: 14px;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.phone-layer .results mark {
+    background: var(--bg-pa-hover);
+    color: inherit;
+    font-weight: 700;
+}
+
+.phone-layer .results h3,
+.phone-layer .types h3 {
+    margin: 0;
+    padding: 18px 18px 6px;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 18px;
+}
+
+/* ── ROWS, MENUS AND FORMS IN A SHEET ── */
+.phone-layer .rows {
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.phone-layer .rows > :is(button, label, a) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 54px;
+    padding: 9px 16px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    background: none;
+    color: inherit;
+    font-size: 16px;
+    line-height: 21px;
+    text-align: left;
+    text-decoration: none;
+}
+
+.phone-layer .rows h3 {
+    margin: 0;
+    padding: 20px 16px 6px;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.phone-layer .rows small {
+    font-size: 14px;
+    color: var(--quiet);
+}
+
+.phone-layer .rows .input {
+    min-width: 150px;
+    height: 42px;
+    padding: 0 10px;
+}
+
+.phone-layer .below {
+    margin-top: 14px;
+    border-top: 1px solid var(--line);
+    overflow: visible;
+}
+
+.phone-layer .below > :is(button, label, a) {
+    min-height: 46px;
+    padding-left: 18px;
+    border-bottom: 0;
+}
+
+.phone-layer .below h3 {
+    padding-left: 18px;
+}
+
+.phone-layer .menus {
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.phone-layer .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 4px 0 10px;
+}
+
+.phone-layer .grid + .grid {
+    border-top: 1px solid var(--line);
+}
+
+.phone-layer .grid > * {
+    display: flex;
+    align-items: center;
+    min-height: 50px;
+    padding: 0 16px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: 16px;
+    text-align: left;
+    text-decoration: none;
+}
+
+.phone-layer .grid > .danger {
+    color: var(--color-danger);
+}
+
+.phone-layer .grid > .on {
+    color: var(--color-pa-btn);
+    font-weight: 700;
+}
+
+.phone-layer .which {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: 4px;
+    margin-left: -8px;
+}
+
+.phone-layer .head .which button {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    border-bottom: 2px solid transparent;
+    overflow: hidden;
+    color: var(--quiet);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.phone-layer .head .which button.on {
+    border-bottom-color: var(--color-pa-btn);
+    color: var(--color-section);
+    font-weight: 500;
+}
+
+.phone-layer .popitems {
+    padding: 4px 0 12px;
+    overflow-y: auto;
+}
+
+.phone-layer .popitems button {
+    display: block;
+    width: 100%;
+    min-height: 48px;
+    padding: 0 18px;
+    border: 0;
+    background: none;
+    font-size: 16px;
+    text-align: left;
+}
+
+.phone-layer .cardform {
+    min-height: 0;
+    padding: 6px 16px 16px;
+    overflow-y: auto;
+}
+
+.phone-layer .cardform label {
+    display: block;
+    margin-top: 12px;
+}
+
+.phone-layer .cardform label span {
+    display: block;
+    margin-bottom: 5px;
+    font-size: 13px;
+    color: var(--quiet);
+}
+
+.phone-layer .cardform .input {
+    width: 100%;
+    min-height: 46px;
+    padding: 11px 12px;
+    line-height: 22px;
+}
+
+.phone-layer .two {
+    display: grid;
+    grid-template-columns: 1fr 110px;
+    gap: 12px;
+}
+
+.phone-layer .preview {
+    flex: 1;
+    min-height: 0;
+    padding: 14px 16px;
+    overflow-y: auto;
+}
+
+.phone-layer .types {
+    flex: 1;
+    min-height: 0;
+    padding-bottom: 16px;
+    overflow-y: auto;
+}
+
+.phone-layer .types label {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 56px;
+    padding: 8px 16px 8px 18px;
+    cursor: pointer;
+}
+
+.phone-layer .types label > svg {
+    flex: none;
+    color: var(--color-pa-btn);
+}
+
+.phone-layer .types label input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+}
+
+.phone-layer .types label:has(input:focus-visible) {
+    outline: 2px solid var(--color-tb-link);
+    outline-offset: -2px;
+}
+
+.phone-layer .types i {
+    flex: none;
+    height: 20px;
+    color: var(--color-tb-link);
+}
+
+.phone-layer .types span {
+    flex: 1;
+    min-width: 0;
+}
+
+.phone-layer .types b {
+    font-size: 16.5px;
+    font-weight: 400;
+}
+
+.phone-layer .types .on b {
+    font-weight: 700;
+}
+
+.phone-layer .types em {
+    margin-left: 8px;
+    font-size: 13px;
+    font-style: normal;
+    color: var(--quiet);
+}
+
+.phone-layer .types small {
+    display: block;
+    margin-top: 1px;
+    font-size: 13px;
+    line-height: 17px;
+    color: var(--quiet);
+}
+
+.phone-layer .types select {
+    width: calc(100% - 24px);
+    height: 44px;
+    margin: 0 12px;
+    padding: 0 10px;
+}
+
+.phone-layer .failed {
+    flex: none;
+    margin: 0;
+    padding: 12px 16px;
+    border-top: 1px solid var(--line);
+    color: var(--color-danger);
+    font-size: 15px;
+    line-height: 20px;
+}

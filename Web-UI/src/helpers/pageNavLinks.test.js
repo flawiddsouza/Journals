@@ -31,6 +31,7 @@ describe('page navigation links', () => {
             href: '#page-help',
             text: 'Help',
             onClick: openHelp,
+            opensView: true,
         })
     })
 

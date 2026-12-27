@@ -122,18 +122,30 @@ function pathFrom(root, element) {
 
 const follow = (root, path) => path.reduce((node, index) => node && node.children[index], root)
 
+/** Where `page` and everything in it, the page type's own scrollers included,
+ *  is scrolled to. */
+export const scrollPlaces = (page) =>
+    [page, ...page.querySelectorAll('*')]
+        .filter((element) => element.scrollTop > 0 || element.scrollLeft > 0)
+        .map((element) => ({ path: pathFrom(page, element), top: element.scrollTop, left: element.scrollLeft }))
+
 /**
  * Call just before the content inside `content` is replaced by the same page
- * loaded again. Every scrolled element in `page`, the page type's own included,
- * is put back where it was once `loaded` resolves and the new content is laid
- * out. Until then the content stays hidden, so it never shows at the top first
- * and then jumps.
+ * loaded again. Every scrolled element in `page` is put back where it was once
+ * `loaded` resolves and the new content is laid out.
  */
 export function keepScrollPlace(page, content, loaded) {
     if (!page || !content) return
-    const scrolled = [page, ...page.querySelectorAll('*')]
-        .filter((element) => element.scrollTop > 0 || element.scrollLeft > 0)
-        .map((element) => ({ path: pathFrom(page, element), top: element.scrollTop, left: element.scrollLeft }))
+    returnToPlaces(page, content, scrollPlaces(page), loaded)
+}
+
+/**
+ * Scrolls `page` to `places` once `loaded` resolves and its content is laid
+ * out. Until then the content stays hidden, so it never shows at the top first
+ * and then jumps.
+ */
+export function returnToPlaces(page, content, places, loaded) {
+    // isReturning reads this.
     content.style.visibility = 'hidden'
 
     const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
@@ -144,7 +156,7 @@ export function keepScrollPlace(page, content, loaded) {
         .then(frame)
         .then(frame)
         .then(() => {
-            scrolled.forEach(({ path, top, left }) => {
+            places.forEach(({ path, top, left }) => {
                 const element = follow(page, path)
                 if (!element) return
                 element.scrollTop = top
@@ -153,3 +165,6 @@ export function keepScrollPlace(page, content, loaded) {
             content.style.visibility = ''
         })
 }
+
+/** Whether `content` is still on its way back to its places. */
+export const isReturning = (content) => content.style.visibility === 'hidden'

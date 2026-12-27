@@ -11,6 +11,7 @@
 
 import { get, writable } from 'svelte/store'
 import DialogHost from '../components/DialogHost.svelte'
+import { phoneFrame } from './phoneFrame.js'
 
 export const dialogQueue = writable([])
 export const banner = writable(null)
@@ -31,6 +32,19 @@ function open(dialog) {
     const answered = new Promise((resolvePromise) => (resolve = resolvePromise))
     dialogQueue.update((queue) => [...queue, { ...dialog, resolve, answered }])
     return answered
+}
+
+/** Waits for `work`, a change on its way to the server. On a phone a failure is
+ *  told, and the answer is whether it arrived. */
+export async function arrived(work) {
+    try {
+        await work
+        return true
+    } catch (failure) {
+        if (!get(phoneFrame)) throw failure
+        showAlert('This could not be saved. Check your connection and try again.')
+        return false
+    }
 }
 
 /** Called by the host when the dialog on show has its answer. */

@@ -19,6 +19,9 @@ const conflicted = new Set()
 const touches = new Map()
 const touch = (pageId) => touches.set(pageId, (touches.get(pageId) || 0) + 1)
 const loadWaiters = new Map()
+// The load started last, per page. An earlier one can still be on its way for a
+// view of the page that is gone.
+const newestLoads = new Map()
 
 const reload = () => globalThis.location.reload()
 
@@ -62,8 +65,11 @@ export function withPageRevision(method, url, data, send) {
         // A save still on its way would make this read, and its revision, old
         // the moment it arrives.
         const settled = () => {}
+        const load = {}
+        newestLoads.set(pageId, load)
         const answered = () => {
             touch(pageId)
+            if (newestLoads.get(pageId) !== load) return
             const waiters = loadWaiters.get(pageId) || []
             loadWaiters.delete(pageId)
             waiters.forEach((resolve) => resolve())
@@ -138,7 +144,7 @@ export async function changedElsewhere(pageId, fetchRevision) {
     return Boolean(response && response.revision) && response.revision !== known
 }
 
-/** Resolves once the next load of the page has answered, either way. */
+/** Resolves once the newest load of the page has answered, either way. */
 export function whenPageLoaded(pageId) {
     const id = String(pageId)
     return new Promise((resolve) => {
@@ -153,4 +159,5 @@ export function resetPageRevisions() {
     conflicted.clear()
     touches.clear()
     loadWaiters.clear()
+    newestLoads.clear()
 }

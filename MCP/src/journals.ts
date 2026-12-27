@@ -130,12 +130,12 @@ export const getMiniAppTemplate = (username: string, pageId: number) =>
 export const createPage = (username: string, sectionId: number, type: string, name: string, parentId: number | null) =>
   call<{ insertedRowId: number }>(username, 'POST', '/pages', { sectionId, pageType: type, pageName: name, pageParentId: parentId })
 
-export type SearchHit = { id: number; name: string; section_id: number; section_name: string; notebook_name: string; snippet?: string }
+export type SearchHit = { id: number; name: string; type: string; locked: boolean; section_id: number; section_name: string; notebook_name: string; snippet?: string }
 
 /** The app's own search: page names, or page text through the full text index.
- *  It returns the ten best matches (routes.cr, POST /pages/search). */
-export const searchPages = (username: string, query: string, searchContent: boolean) =>
-  call<SearchHit[]>(username, 'POST', '/pages/search', { query, searchContent })
+ *  Every word has to match, in any order (routes.cr, POST /pages/search). */
+export const searchPages = (username: string, query: string, searchContent: boolean, limit: number) =>
+  call<SearchHit[]>(username, 'POST', '/pages/search', { query, searchContent, anyOrder: true, limit })
 
 export const renamePage = (username: string, pageId: number, name: string) =>
   call<{ success: boolean }>(username, 'PUT', `/pages/name/${pageId}`, { pageName: name })

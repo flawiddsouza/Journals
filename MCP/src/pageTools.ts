@@ -11,6 +11,7 @@ import { ToolError, mutates, pageSchema, readOnly, run, writeDenied } from './to
  */
 
 const DEFAULT_LIST_LIMIT = 200
+const DEFAULT_SEARCH_LIMIT = 10
 
 type Place = { profile: api.Profile; notebook: api.Notebook; section: api.Section }
 
@@ -156,33 +157,30 @@ export function registerPageTools(server: McpServer, { username, canWrite }: { u
     {
       title: 'Search pages by name or by what they say',
       description:
-        "The app's own search. By default it matches page names. With text set it searches what the pages say, through the full text index, and returns a snippet of the page as it reads, not as it is stored. Either way it returns the ten best matches, so make the query specific. A text search matches whole words.",
+        "The app's own search. By default it matches page names. With text set it searches what the pages say, through the full text index, and returns a snippet of the page as it reads, not as it is stored. Either way every word has to match, in any order, and it returns the best matches up to limit, so make the query specific. A text search matches words from their start.",
       inputSchema: z.object({
         query: z.string().min(1).describe('What to look for'),
         text: z.boolean().optional().describe('Search what pages say instead of their names'),
+        limit: z.number().int().min(1).max(50).optional().describe(`Most matches to return. Default ${DEFAULT_SEARCH_LIMIT}`),
       }),
       annotations: readOnly,
     },
-    async ({ query, text }) =>
+    async ({ query, text, limit }) =>
       run(async () => {
         const needle = query.trim()
-        const hits = await api.searchPages(username, needle, Boolean(text))
+        const hits = await api.searchPages(username, needle, Boolean(text), limit ?? DEFAULT_SEARCH_LIMIT)
         const pages = await Promise.all(
-          hits.map(async (hit) => {
-            // The search leaves out the type, and which tools apply turns on it.
-            const info = await api.getPageInfo(username, hit.id)
-            return {
-              id: hit.id,
-              name: hit.name,
-              type: info.type,
-              notebook: hit.notebook_name,
-              section: hit.section_name,
-              sectionId: hit.section_id,
-              // A password protected page is not readable here, its snippet included.
-              ...(hit.snippet && !info.locked ? { snippet: await readableSnippet(username, hit.id, info.type, hit.snippet, needle) } : {}),
-              ...(info.locked ? { locked: true } : {}),
-            }
-          }),
+          hits.map(async (hit) => ({
+            id: hit.id,
+            name: hit.name,
+            type: hit.type,
+            notebook: hit.notebook_name,
+            section: hit.section_name,
+            sectionId: hit.section_id,
+            // A password protected page is not readable here, its snippet included.
+            ...(hit.snippet && !hit.locked ? { snippet: await readableSnippet(username, hit.id, hit.type, hit.snippet, needle) } : {}),
+            ...(hit.locked ? { locked: true } : {}),
+          })),
         )
         return { pages }
       }),

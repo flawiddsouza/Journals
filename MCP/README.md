@@ -81,7 +81,7 @@ open in it.
 
 | Tool | |
 |---|---|
-| `search_pages` | The app's own search, by page name or by what pages say. Ten best matches, each with its type, and a snippet of the page as it reads. |
+| `search_pages` | The app's own search, by page name or by what pages say. Every word has to match, in any order. The best matches up to a limit, each with its type, and a snippet of the page as it reads. |
 | `list_pages` | Pages narrowed by type, section or name, up to a limit. Walks page groups too, or nested pages go missing. |
 | `list_sections` | Every section with its notebook and profile. The only way to find a section that has no pages yet. |
 | `create_page` | A new, empty page of any type the app offers, in a section or inside a page group. |

@@ -1,6 +1,7 @@
 import { token } from '../stores.js'
 import { baseURL } from '../../config.js'
 import { logoutAccount } from './account.js'
+import { noteListChange } from './pageListAnswers.js'
 import { withPageRevision } from './pageRevisions.js'
 
 const request = function (method, url, data, headers = {}) {
@@ -67,9 +68,11 @@ export function refreshLogin(failure) {
 // Loading and saving page content goes through the revision check. Everything
 // else is sent as it is.
 const fetchPlus = function (method, url, data, headers = {}) {
-    return withPageRevision(method, url, data, (dataToSend) =>
+    const answer = withPageRevision(method, url, data, (dataToSend) =>
         request(method, url, dataToSend, headers),
     )
+    noteListChange(method, url, answer)
+    return answer
 }
 
 fetchPlus.token = null

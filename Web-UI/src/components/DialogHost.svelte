@@ -1,6 +1,9 @@
 <script>
 // Shows whatever helpers/dialogs.js has queued. Mounted once, by that helper.
 import { tick } from 'svelte'
+import { get } from 'svelte/store'
+import { onPhoneBack } from '../helpers/phoneBack.js'
+import { phoneFrame } from '../helpers/phoneFrame.js'
 import { banner, closeDialog, dialogQueue } from '../helpers/dialogs.js'
 
 let current = null
@@ -8,6 +11,7 @@ let value = ''
 let input = null
 let confirmButton = null
 let focusedBefore = null
+let closed = null
 
 $: show($dialogQueue[0] ?? null)
 
@@ -15,6 +19,8 @@ async function show(dialog) {
     if (dialog === current) return
     if (!current) focusedBefore = document.activeElement
     current = dialog
+    closed?.()
+    closed = dialog && get(phoneFrame) ? onPhoneBack(cancel, { escape: false }) : null
     if (!dialog) {
         // Back to where the person was: an editor keeps its caret that way.
         const back = focusedBefore

@@ -1,13 +1,21 @@
 <script>
-import { showAlert, showConfirm, showPrompt } from '../helpers/dialogs.js'
-import { onMount, onDestroy } from 'svelte'
+import { arrived, showAlert, showConfirm, showPrompt } from '../helpers/dialogs.js'
+import { onMount, onDestroy, tick } from 'svelte'
 import { eventStore, role } from '../stores.js'
 import { slugify } from '../helpers/string.js'
 import { focus } from '../actions/focus.js'
-import { isTouchPrimary, isMobileViewport, mobileViewportMql } from '../actions/touchGuard.js'
+import { isTouchPrimary, mobileViewportMql } from '../actions/touchGuard.js'
 import { clickOutside } from '../actions/clickOutside.js'
 import { getTheme, setTheme as persistTheme, initTheme } from '../helpers/theme.js'
 import { shouldShowPageNav } from '../helpers/pageCapabilities.js'
+import { replaceAddress, whenAllClosed } from '../helpers/phoneBack.js'
+import { askUncrossed } from '../helpers/pageListAnswers.js'
+import { followTopLine } from '../helpers/keepTopLine.js'
+import { keepUnlocked } from '../helpers/unlockedPages.js'
+import { phoneFrame } from '../helpers/phoneFrame.js'
+import { followPhoneViewport } from '../helpers/phoneViewport.js'
+import PhoneNav from './phone/PhoneNav.svelte'
+import './phone/phone.css'
 
 let pages = []
 let pagesFilter = ''
@@ -22,33 +30,12 @@ $: filteredPages =
 let leftOpen = true
 let rightOpen = true
 
-// Mobile: drawers are exclusive overlays (opening one closes the other);
-// hamburger toggles only the left drawer. Desktop: both sidebars toggle
-// together via hamburger, individual drawers can be toggled independently.
-
-function toggleLeftDrawer() {
-    if (isMobileViewport() && !leftOpen) rightOpen = false
-    leftOpen = !leftOpen
-}
-
-function toggleRightDrawer() {
-    if (isMobileViewport() && !rightOpen) leftOpen = false
-    rightOpen = !rightOpen
-}
-
+// Both sidebars toggle together via the hamburger. A phone has neither, see
+// PhoneNav.
 function toggleSidebars() {
-    if (isMobileViewport()) {
-        toggleLeftDrawer()
-    } else {
-        const newOpen = !(leftOpen && rightOpen)
-        leftOpen = newOpen
-        rightOpen = newOpen
-    }
-}
-
-function closeDrawers() {
-    leftOpen = false
-    rightOpen = false
+    const newOpen = !(leftOpen && rightOpen)
+    leftOpen = newOpen
+    rightOpen = newOpen
 }
 
 function clampMenuPos(e) {
@@ -60,27 +47,43 @@ function clampMenuPos(e) {
     }
 }
 
-let mobileMql = null
+// The phone layout: one bar at the bottom instead of the top bar and the
+// sidebars. The page itself stays in place when a phone is turned, and what is
+// open on top of it, such as a form being filled in, keeps the layout until it
+// closes.
+const mobileMql = mobileViewportMql()
+$phoneFrame = Boolean(mobileMql?.matches)
+let stopFollowingViewport = null
+const topLine = followTopLine()
+$: layOutFor($phoneFrame)
 
-function handleMqlChange(e) {
-    const desired = !e.matches
-    if (leftOpen !== desired) leftOpen = desired
-    if (rightOpen !== desired) rightOpen = desired
+function layOutFor(phone) {
+    // The height the phone layout uses is there before the layout and goes after
+    // it. Without it nothing scrolls for a moment, and tables and boards go back
+    // to the top.
+    if (phone) stopFollowingViewport = followPhoneViewport(topLine.keep)
+    document.documentElement.classList.toggle('phone-frame', phone)
+    if (phone) return
+    stopFollowingViewport?.()
+    stopFollowingViewport = null
 }
 
-onMount(() => {
-    mobileMql = mobileViewportMql()
-    if (mobileMql) {
-        if (mobileMql.matches) {
-            leftOpen = false
-            rightOpen = false
-        }
-        mobileMql.addEventListener('change', handleMqlChange)
-    }
-})
+function handleMqlChange() {
+    whenAllClosed(async () => {
+        if ($phoneFrame === mobileMql.matches) return
+        $phoneFrame = mobileMql.matches
+        await tick()
+        topLine.keep()
+    })
+}
+
+onMount(() => mobileMql?.addEventListener('change', handleMqlChange))
 
 onDestroy(() => {
-    if (mobileMql) mobileMql.removeEventListener('change', handleMqlChange)
+    mobileMql?.removeEventListener('change', handleMqlChange)
+    topLine.stop()
+    $phoneFrame = false
+    layOutFor(false)
 })
 
 let notebooks = []
@@ -95,7 +98,17 @@ let profiles = [
 ]
 
 function clearDocumentLocationHash() {
-    history.replaceState(null, null, ' ')
+    replaceAddress(' ')
+}
+
+// On a phone Back closes what is open instead of going through past profiles,
+// so the address changes in place (phoneBack.js).
+function setDocumentLocationHash(hash) {
+    if ($phoneFrame) {
+        replaceAddress('#' + hash)
+    } else {
+        document.location.hash = hash
+    }
 }
 
 function setSelectedProfileFromLocationHash() {
@@ -128,6 +141,10 @@ function fetchProfiles() {
     fetchPlus.get(`/profiles`).then((response) => {
         profiles = response
         setSelectedProfileFromLocationHash()
+    }).catch((failure) => {
+        // The address names the profile whose notebooks are still to be loaded.
+        if (firstLoadFetchNotebooks && document.location.hash) notebooksFailed = true
+        throw failure
     })
 }
 
@@ -163,7 +180,7 @@ async function renameProfile(profile) {
             })
             .then(() => {
                 if (profile.id === selectedProfileId) {
-                    document.location.hash = slugify(newProfileName)
+                    setDocumentLocationHash(slugify(newProfileName))
                 }
                 fetchProfiles()
             })
@@ -182,11 +199,22 @@ async function deleteProfile(profileId) {
 }
 
 let firstLoadFetchNotebooks = true
+let notebooksRequest = null
+// The phone's list says so.
+let notebooksFailed = false
+
+function retryNotebooks() {
+    fetchProfiles()
+    fetchNotebooks(selectedProfileId)
+    if (pagesFailed) fetchPages().catch(() => {})
+}
 
 function fetchNotebooks(profileId = null) {
     if (profileId) {
-        document.location.hash = slugify(
-            profiles.find((profile) => profile.id === profileId).name,
+        setDocumentLocationHash(
+            slugify(
+                profiles.find((profile) => profile.id === profileId).name,
+            ),
         )
     } else {
         if (!firstLoadFetchNotebooks) {
@@ -200,7 +228,8 @@ function fetchNotebooks(profileId = null) {
             }
         }
     }
-    fetchPlus.get(`/notebooks?profile_id=${profileId}`).then((response) => {
+    notebooksFailed = false
+    notebooksRequest = fetchPlus.get(`/notebooks?profile_id=${profileId}`).then((response) => {
         notebooks = response
         if (!firstLoadFetchNotebooks) {
             pages = []
@@ -208,6 +237,9 @@ function fetchNotebooks(profileId = null) {
             activePage = {}
         }
         firstLoadFetchNotebooks = false
+    }).catch((failure) => {
+        notebooksFailed = true
+        throw failure
     })
 }
 
@@ -232,7 +264,8 @@ async function addNotebook() {
     }
 }
 
-async function addSectionToNotebook(notebook) {
+// Resolves to the new section, or to nothing when no name was given.
+async function createSection(notebook) {
     let sectionName = await showPrompt('Enter new section name')
     if (sectionName) {
         const response = await fetchPlus.post('/sections', {
@@ -249,8 +282,13 @@ async function addSectionToNotebook(notebook) {
         notebook.sections.push(newSection)
         notebooks = notebooks
 
-        activeSection = newSection
+        return newSection
     }
+}
+
+async function addSectionToNotebook(notebook) {
+    const newSection = await createSection(notebook)
+    if (newSection) activeSection = newSection
 }
 
 let savedActiveSection = localStorage.getItem('activeSection')
@@ -262,30 +300,57 @@ $: if (activeSection) {
 }
 
 let activePage = {}
-let firstLoad = true
+// Until a page has been open, the one saved last time is still to be opened.
+let hadActivePage = false
 let showBacklinks = false
 function closeBacklinks() { showBacklinks = false }
 
 $: if (activePage && activePage.id) {
     localStorage.setItem('activePage', JSON.stringify(activePage))
     closeBacklinks()
-    firstLoad = false
+    hadActivePage = true
 } else {
-    if (!firstLoad) {
+    if (hadActivePage) {
         localStorage.removeItem('activePage')
     }
     closeBacklinks()
-    firstLoad = false
 }
 
-async function fetchPages() {
-    if (!activeSection.id) {
+let pagesRequest = null
+// The section `pages` holds, null while they load.
+let pagesSectionId = null
+let pagesFailed = false
+// What openPageAnywhere knows of the section about to open: its pages, and the
+// page to show when it is inside a page group.
+let pagesAhead = null
+
+function fetchPages() {
+    pagesRequest = loadPages(activeSection)
+    return pagesRequest
+}
+
+async function loadPages(section) {
+    if (!section.id) {
         return
     }
 
-    pages = []
+    const ahead = pagesAhead?.sectionId === section.id ? pagesAhead : null
+    pagesAhead = null
+    if (!ahead) pages = []
+    pagesSectionId = null
+    pagesFailed = false
 
-    pages = await fetchPlus.get(`/pages/${activeSection.id}`)
+    let loaded
+    try {
+        loaded = await (ahead?.pages ?? fetchPlus.get(`/pages/${section.id}`))
+    } catch (failure) {
+        if (section.id === activeSection.id) pagesFailed = true
+        throw failure
+    }
+    // Another section was picked meanwhile, and its pages are on their way.
+    if (section.id !== activeSection.id) return
+    pages = loaded
+    pagesSectionId = section.id
 
     let savedActivePage = localStorage.getItem('activePage')
     savedActivePage = savedActivePage ? JSON.parse(savedActivePage) : {}
@@ -296,9 +361,33 @@ async function fetchPages() {
             localStorage.removeItem('activePage')
             activePage = {}
         } else {
-            activePage = page
+            openTopPage(page, ahead?.pageInGroupId)
         }
     }
+}
+
+/** Opens a page of the section, and in a page group the page `pageInGroupId`.
+ *  The group reads that once, as it is drawn, so the page in the list goes on
+ *  without it. It stays the same object as in the list, or a change made to the
+ *  open page would be missing there. */
+async function openTopPage(page, pageInGroupId) {
+    if (pageInGroupId) page.activePageId = pageInGroupId
+    activePage = page
+    if (!pageInGroupId) return
+    await tick()
+    delete page.activePageId
+}
+
+/** Brings the list of the open section up to date and leaves the open page as
+ *  it is. Each page stays the same object, see openTopPage. */
+async function refreshPages() {
+    const { id } = activeSection
+    if (!id || pagesSectionId !== id) return
+    const loaded = await askUncrossed(() => fetchPlus.get(`/pages/${id}`))
+    // Another section was opened meanwhile.
+    if (pagesSectionId !== id) return
+    const known = new Map(pages.map((page) => [page.id, page]))
+    pages = keepUnlocked(loaded, pages).map((page) => (known.has(page.id) ? Object.assign(known.get(page.id), page) : page))
 }
 
 let showAddPageModal = false
@@ -345,16 +434,14 @@ let showMoveSectionModal = false
 let showMoveSectionModalData = null
 let showMoveSectionModalSelectedNotebookId = null
 
-function startMoveSection() {
+function startMoveSection(section) {
     showMoveSectionModalSelectedNotebookId = null
-    showMoveSectionModalData = JSON.parse(
-        JSON.stringify(sectionItemContextMenu.section),
-    )
+    showMoveSectionModalData = JSON.parse(JSON.stringify(section))
     showMoveSectionModal = true
 }
 
-function moveSection() {
-    fetchPlus.put(`/move-section/${showMoveSectionModalData.id}`, {
+async function moveSection() {
+    await fetchPlus.put(`/move-section/${showMoveSectionModalData.id}`, {
         notebookId: showMoveSectionModalSelectedNotebookId,
     })
 
@@ -385,15 +472,14 @@ function moveSection() {
     showMoveSectionModal = false
 }
 
-async function renameSection() {
+async function renameSection(section) {
     // The menu closes on any click outside it, a dialog's buttons included,
-    // so what it pointed at is taken before the dialog opens.
-    const section = sectionItemContextMenu.section
+    // so it is closed before the dialog opens.
     sectionItemContextMenu.section = null
     sectionItemContextMenu.notebook = null
     let newSectionName = await showPrompt('Enter new section name', section.name)
     if (newSectionName) {
-        fetchPlus.put(`/sections/name/${section.id}`, {
+        await fetchPlus.put(`/sections/name/${section.id}`, {
             sectionName: newSectionName,
         })
         section.name = newSectionName
@@ -401,12 +487,11 @@ async function renameSection() {
     }
 }
 
-async function deleteSection() {
-    const { section: deleted, notebook } = sectionItemContextMenu
+async function deleteSection(deleted, notebook) {
     sectionItemContextMenu.section = null
     sectionItemContextMenu.notebook = null
     if (await showConfirm('Move this section to the recycle bin?', { confirmLabel: 'Move to recycle bin', danger: true })) {
-        fetchPlus.delete(`/sections/${deleted.id}`)
+        await fetchPlus.delete(`/sections/${deleted.id}`)
         notebook.sections = notebook.sections.filter(
             (section) => section.id !== deleted.id,
         )
@@ -422,6 +507,13 @@ async function deleteSection() {
         }
     }
 }
+
+// What a section's menu has, on the desktop and on a phone.
+const sectionMenuItems = [
+    { text: 'Move section', run: startMoveSection },
+    { text: 'Rename section', run: renameSection },
+    { text: 'Delete section', run: deleteSection, danger: true },
+]
 
 let notebookItemContextMenu = {
     left: 0,
@@ -440,17 +532,15 @@ let showMoveNotebookModal = false
 let showMoveNotebookModalData = null
 let showMoveNotebookModalSelectedProfileId = null
 
-function startMoveNotebook() {
+function startMoveNotebook(notebook) {
     showMoveNotebookModalSelectedProfileId = ''
-    showMoveNotebookModalData = JSON.parse(
-        JSON.stringify(notebookItemContextMenu.notebook),
-    )
+    showMoveNotebookModalData = JSON.parse(JSON.stringify(notebook))
     showMoveNotebookModalData.profile_id = selectedProfileId
     showMoveNotebookModal = true
 }
 
-function moveNotebook() {
-    fetchPlus.put(`/move-notebook/${showMoveNotebookModalData.id}`, {
+async function moveNotebook() {
+    await fetchPlus.put(`/move-notebook/${showMoveNotebookModalData.id}`, {
         profileId: showMoveNotebookModalSelectedProfileId,
     })
 
@@ -472,9 +562,9 @@ function moveNotebook() {
 let showConfigureSectionSortOrderModal = false
 let showConfigureSectionSortOrderModalData = null
 
-function startConfigureSectionSortOrder() {
+function startConfigureSectionSortOrder(notebook) {
     showConfigureSectionSortOrderModalData = JSON.parse(
-        JSON.stringify(notebookItemContextMenu.notebook),
+        JSON.stringify(notebook),
     )
     showConfigureSectionSortOrderModal = true
 }
@@ -500,12 +590,11 @@ function configureSectionSortOrder() {
     showConfigureSectionSortOrderModal = false
 }
 
-async function renameNotebook() {
-    const notebook = notebookItemContextMenu.notebook
+async function renameNotebook(notebook) {
     notebookItemContextMenu.notebook = null
     let newNotebookName = await showPrompt('Enter new notebook name', notebook.name)
     if (newNotebookName) {
-        fetchPlus.put(`/notebooks/name/${notebook.id}`, {
+        await fetchPlus.put(`/notebooks/name/${notebook.id}`, {
             notebookName: newNotebookName,
         })
         notebook.name = newNotebookName
@@ -513,11 +602,10 @@ async function renameNotebook() {
     }
 }
 
-async function deleteNotebook() {
-    const deleted = notebookItemContextMenu.notebook
+async function deleteNotebook(deleted) {
     notebookItemContextMenu.notebook = null
     if (await showConfirm('Move this notebook to the recycle bin?', { confirmLabel: 'Move to recycle bin', danger: true })) {
-        fetchPlus.delete(`/notebooks/${deleted.id}`)
+        await fetchPlus.delete(`/notebooks/${deleted.id}`)
         notebooks = notebooks.filter((notebook) => notebook.id !== deleted.id)
 
         // set activeSection to {} if it belongs to the deleted notebook
@@ -531,6 +619,12 @@ async function deleteNotebook() {
     }
 }
 
+const notebookMenuItems = [
+    { text: 'Move notebook', run: startMoveNotebook },
+    { text: 'Configure section sort order', run: startConfigureSectionSortOrder },
+    { text: 'Rename notebook', run: renameNotebook },
+    { text: 'Delete notebook', run: deleteNotebook, danger: true },
+]
 
 import debounce from '../helpers/debounce.js'
 
@@ -687,6 +781,15 @@ eventStore.subscribe((event) => {
     ) {
         fetchPages()
     }
+
+    // Sent on a phone, whose list answers it, unless it was turned meanwhile.
+    if (
+        event?.event === 'pageAddedAfterClosing' &&
+        !$phoneFrame &&
+        event.data.page.section_id === activeSection.id
+    ) {
+        refreshPages().catch(() => {})
+    }
 })
 
 import { switchAccount } from '../helpers/account'
@@ -717,11 +820,76 @@ function openRecycleBin() {
     activePage = {}
 }
 
-const accountDrawerActions = [
-    { href: '#add-account', text: 'Switch Account', onClick: switchAccount },
-    { href: '#change-password', text: 'Change Password', onClick: () => (showChangePasswordModal = true) },
-    { href: '#logout', text: 'Logout', onClick: logout },
+// Below the notebooks on a phone.
+const appActions = [
+    { text: 'Connect AI Apps', run: () => (showConnectMcpModal = true) },
+    { text: 'Integrations', run: () => (showIntegrationsModal = true) },
 ]
+const accountActions = [
+    { text: 'Switch Account', run: switchAccount },
+    { text: 'Change Password', run: () => (showChangePasswordModal = true) },
+    { text: 'Logout', run: logout },
+]
+
+/**
+ * Opens a page from the phone's list or search, in whichever section, page
+ * group or profile it is. `page` has at least an id, a section_id and, inside
+ * a page group, a parent_id. `sectionPages` are the pages of its section when
+ * the caller has them. Nothing changes until they are here, so a failed
+ * connection leaves the open page as it is. `isWanted` tells whether this is
+ * still the page asked for last, as another may be by then.
+ */
+async function openPageAnywhere(page, sectionPages, isWanted) {
+    const { id, section_id: sectionId, parent_id: groupId, profile_id: profileId } = page
+    const topId = groupId ?? id
+    if (sectionId !== activeSection.id) {
+        const ahead = sectionPages ?? (await fetchPlus.get(`/pages/${sectionId}`))
+        if (!isWanted()) return
+        if (profileId !== undefined && profileId !== selectedProfileId) {
+            selectedProfileId = profileId
+            await tick()
+            await notebooksRequest
+            if (!isWanted()) return
+        }
+        // loadPages opens the page saved here once it has the section's pages.
+        localStorage.setItem('activePage', JSON.stringify({ id: topId }))
+        pagesAhead = { sectionId, pages: ahead, pageInGroupId: groupId ? id : undefined }
+        activeSection = notebooks
+            .flatMap((notebook) => notebook.sections)
+            .find((section) => section.id === sectionId) ?? {
+            id: sectionId,
+            name: page.section_name,
+            notebook_id: page.notebook_id,
+        }
+        await tick()
+        await pagesRequest
+        if (activePage.id === topId) {
+            showRecycleBin = false
+            return
+        }
+    }
+    if (pagesSectionId !== sectionId) await pagesRequest
+    // Made on another device since the list was loaded.
+    if (isWanted() && !pages.some((item) => item.id === topId)) await fetchPages()
+    if (!isWanted()) return
+    const top = pages.find((item) => item.id === topId)
+    if (!top) {
+        showAlert('This page is no longer here.')
+        return
+    }
+
+    const isShown = activePage.id === topId && !showRecycleBin
+    showRecycleBin = false
+    if (!groupId) {
+        activePage = top
+    } else if (isShown) {
+        eventStore.set({ event: 'openPageInPageGroup', data: { pageGroupId: topId, pageId: id } })
+        // Done with, so a page group opened later does not answer it too.
+        eventStore.set(null)
+    } else {
+        openTopPage(top, id)
+    }
+}
 
 function handleRecycleBinRestored() {
     fetchPlus.get(`/notebooks?profile_id=${selectedProfileId}`).then((response) => {
@@ -730,7 +898,7 @@ function handleRecycleBinRestored() {
 }
 </script>
 
-<div style="display: grid; grid-template-rows: auto 1fr; height: 100%;">
+<div class="frame">
     <nav class="journal-sidebar-hamburger" on:click={toggleSidebars}>
         <span class="tb-brand">Journals</span>
         <span class="tb-sep-v"></span>
@@ -752,15 +920,6 @@ function handleRecycleBinRestored() {
                 <PageNav bind:activePage {activeSection} bind:showBacklinks></PageNav>
             {/if}
         </div>
-        <button
-            class="mobile-page-title"
-            type="button"
-            on:click|stopPropagation={toggleRightDrawer}
-            aria-label="Open pages"
-        >
-            <span class="title-text">{activePage?.name || activeSection?.name || ''}</span>
-            <span class="chevron">▾</span>
-        </button>
         <span class="hide-on-small-screen">
             {#if $role === 'admin'}
                 <a href="#admin" class="mr-1em">Admin Panel</a>
@@ -802,8 +961,8 @@ function handleRecycleBinRestored() {
         class="grid-wrapper"
         class:left-open={leftOpen}
         class:right-open={rightOpen}
-        class:any-drawer-open={leftOpen || rightOpen}
     >
+        {#if !$phoneFrame}
         <nav
             class="journal-left-sidebar"
             class:open={leftOpen}
@@ -883,57 +1042,8 @@ function handleRecycleBinRestored() {
             <div class="journal-sidebar-item journal-sidebar-action" on:click={() => (showIntegrationsModal = true)}>
                 Integrations
             </div>
-            <div class="drawer-mobile-only">
-                <div class="drawer-section">
-                    <div class="drawer-section-label">Profile</div>
-                    <div class="drawer-section-body">
-                        <select bind:value={selectedProfileId} class="input w-100p">
-                            {#each profiles as profile}
-                                <option value={profile.id}>{profile.name}</option>
-                            {/each}
-                        </select>
-                        <a
-                            href="#manage-profiles"
-                            class="drawer-link"
-                            on:click|preventDefault|stopPropagation={() => (showManageProfilesModal = true)}
-                        >Manage Profiles</a>
-                    </div>
-                </div>
-
-                <div class="drawer-section">
-                    <div class="drawer-section-label">Account</div>
-                    <div class="drawer-section-body">
-                        {#if $role === 'admin'}
-                            <a href="#admin" class="drawer-link">Admin Panel</a>
-                        {/if}
-                        {#each accountDrawerActions as { href, text, onClick }}
-                            <a
-                                {href}
-                                class="drawer-link"
-                                on:click|preventDefault|stopPropagation={onClick}
-                            >{text}</a>
-                        {/each}
-                    </div>
-                </div>
-
-                <div class="drawer-section">
-                    <div class="drawer-section-label">Theme</div>
-                    <div class="drawer-section-body">
-                        <select
-                            value={theme}
-                            on:change={(e) => setTheme(e.target.value)}
-                            class="input w-100p"
-                        >
-                            <option value="golden">Golden</option>
-                            <option value="slate">Slate</option>
-                            <option value="forest">Forest</option>
-                            <option value="midnight">Midnight</option>
-                            <option value="rose">Rose</option>
-                        </select>
-                    </div>
-                </div>
-            </div>
         </nav>
+        {/if}
         {#if showRecycleBin}
             <RecycleBin on:restored={handleRecycleBinRestored} />
         {:else}
@@ -946,6 +1056,7 @@ function handleRecycleBinRestored() {
                 ></Page>
             {/key}
         {/if}
+        {#if !$phoneFrame}
         <nav
             class="journal-right-sidebar"
             class:open={rightOpen}
@@ -999,10 +1110,38 @@ function handleRecycleBinRestored() {
                 </div>
             {/if}
         </nav>
-        {#if leftOpen || rightOpen}
-            <div class="drawer-scrim" on:click={closeDrawers}></div>
         {/if}
     </div>
+    {#if $phoneFrame}
+        <PhoneNav
+            {notebooks}
+            notebooksLoaded={!firstLoadFetchNotebooks}
+            {profiles}
+            bind:selectedProfileId
+            {activeSection}
+            bind:activePage
+            bind:pages
+            pagesLoaded={pagesSectionId === activeSection.id}
+            {pagesFailed}
+            {fetchPages}
+            {refreshPages}
+            {notebooksFailed}
+            {retryNotebooks}
+            {showRecycleBin}
+            {theme}
+            {setTheme}
+            {sectionMenuItems}
+            {notebookMenuItems}
+            {appActions}
+            {accountActions}
+            openPage={openPageAnywhere}
+            {createSection}
+            {addNotebook}
+            {toggleNotebookExpanded}
+            {openRecycleBin}
+            manageProfiles={() => (showManageProfilesModal = true)}
+        />
+    {/if}
     {#if showBacklinks}
         <BacklinksPanel
             pageId={activePage.id}
@@ -1064,7 +1203,7 @@ function handleRecycleBinRestored() {
     {#if showMoveSectionModal}
         <Modal on:close-modal={() => (showMoveSectionModal = false)}>
             <h2 class="heading">Move Section</h2>
-            <form on:submit|preventDefault={moveSection}>
+            <form on:submit|preventDefault={() => arrived(moveSection())}>
                 <div>
                     Selected Section:
                     <div style="font-weight: bold">
@@ -1096,7 +1235,7 @@ function handleRecycleBinRestored() {
     {#if showMoveNotebookModal}
         <Modal on:close-modal={() => (showMoveNotebookModal = false)}>
             <h2 class="heading">Move Notebook</h2>
-            <form on:submit|preventDefault={moveNotebook}>
+            <form on:submit|preventDefault={() => arrived(moveNotebook())}>
                 <div>
                     Selected Notebook:
                     <div style="font-weight: bold">
@@ -1215,9 +1354,17 @@ function handleRecycleBinRestored() {
                 sectionItemContextMenu.notebook = null
             }}
         >
-            <div on:click={startMoveSection}>Move section</div>
-            <div on:click={renameSection}>Rename section</div>
-            <div on:click={deleteSection}>Delete section</div>
+            {#each sectionMenuItems as { text, run }}
+                <div
+                    on:click={() =>
+                        run(
+                            sectionItemContextMenu.section,
+                            sectionItemContextMenu.notebook,
+                        )}
+                >
+                    {text}
+                </div>
+            {/each}
         </div>
     {/if}
     {#if notebookItemContextMenu.notebook}
@@ -1226,12 +1373,11 @@ function handleRecycleBinRestored() {
             style="left: {notebookItemContextMenu.left}px; top: {notebookItemContextMenu.top}px"
             use:clickOutside={() => (notebookItemContextMenu.notebook = null)}
         >
-            <div on:click={startMoveNotebook}>Move notebook</div>
-            <div on:click={startConfigureSectionSortOrder}>
-                Configure section sort order
-            </div>
-            <div on:click={renameNotebook}>Rename notebook</div>
-            <div on:click={deleteNotebook}>Delete notebook</div>
+            {#each notebookMenuItems as { text, run }}
+                <div on:click={() => run(notebookItemContextMenu.notebook)}>
+                    {text}
+                </div>
+            {/each}
         </div>
     {/if}
 
@@ -1248,6 +1394,12 @@ function handleRecycleBinRestored() {
 </div>
 
 <style>
+.frame {
+    display: grid;
+    grid-template-rows: auto 1fr;
+    height: 100%;
+}
+
 .journal-sidebar-hamburger {
     display: flex;
     align-items: center;
@@ -1387,48 +1539,6 @@ function handleRecycleBinRestored() {
     display: block;
 }
 
-@media (max-width: 768px) {
-    /* On mobile, sidebars are absolute overlays inside the topbar grid row. */
-    .grid-wrapper {
-        grid-template-columns: 1fr !important;
-    }
-
-    .grid-wrapper.any-drawer-open {
-        overflow: hidden;
-    }
-
-    .journal-left-sidebar.open,
-    .journal-right-sidebar.open {
-        position: fixed;
-        top: 42px;
-        bottom: 0;
-        width: min(280px, 80vw);
-        z-index: 10;
-        overflow-y: auto;
-    }
-    .journal-left-sidebar.open {
-        left: 0;
-        box-shadow: 4px 0 12px rgba(0, 0, 0, 0.18);
-    }
-    .journal-right-sidebar.open {
-        right: 0;
-        box-shadow: -4px 0 12px rgba(0, 0, 0, 0.18);
-    }
-}
-
-.drawer-scrim {
-    position: fixed;
-    inset: 42px 0 0 0;
-    background: rgba(0, 0, 0, 0.4);
-    z-index: 9;
-}
-
-@media (min-width: 769px) {
-    .drawer-scrim {
-        display: none;
-    }
-}
-
 .journal-sidebar-item {
     padding: 0.3em 0.9em;
     user-select: none;
@@ -1549,20 +1659,6 @@ function handleRecycleBinRestored() {
     outline: none;
 }
 
-/* On mobile the right sidebar becomes a narrow drawer (min(280px, 80vw)),
- * so the desktop fixed-positioned 20.9em input would overflow it. Flow the
- * input normally inside the drawer instead. */
-@media (max-width: 768px) {
-    .sidebar-filter-placeholder {
-        height: auto;
-    }
-    .sidebar-filter {
-        position: static;
-        width: 100%;
-        margin-left: 0;
-    }
-}
-
 .sidebar-filter::placeholder {
     color: var(--color-utility);
     opacity: 0.6;
@@ -1581,107 +1677,5 @@ a.page-sidebar-item {
     display: block;
     color: inherit;
     text-decoration: none;
-}
-
-.mobile-page-title {
-    display: none;
-    flex: 1;
-    align-items: center;
-    gap: 4px;
-    background: transparent;
-    border: 0;
-    padding: 4px 8px;
-    color: inherit;
-    font: inherit;
-    font-size: 14px;
-    cursor: pointer;
-    min-width: 0;
-    overflow: hidden;
-    text-align: left;
-}
-
-.mobile-page-title .title-text {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-weight: 500;
-}
-
-.mobile-page-title .chevron {
-    color: var(--color-utility);
-    font-size: 12px;
-    flex-shrink: 0;
-}
-
-.mobile-page-title:hover {
-    background: var(--bg-utility-hover);
-    border-radius: 4px;
-}
-
-.drawer-mobile-only {
-    display: none;
-    border-top: 1px solid var(--border-nb);
-    margin-top: 1em;
-}
-
-@media (max-width: 768px) {
-    .mobile-page-title {
-        display: inline-flex;
-    }
-
-    .journal-sidebar-hamburger .tb-brand,
-    .journal-sidebar-hamburger .tb-sep-v,
-    .journal-sidebar-hamburger .tb-profile,
-    .journal-sidebar-hamburger .tb-theme-label,
-    .journal-sidebar-hamburger > select,
-    .journal-sidebar-hamburger > a[href="#logout"] {
-        display: none;
-    }
-
-    .journal-sidebar-hamburger .tb-page-actions {
-        flex: 0 0 auto;
-        justify-content: flex-end;
-    }
-
-    /* Visible mobile topbar order: hamburger / title / overflow menu. */
-    .journal-sidebar-hamburger .tb-hamburger { order: -1; }
-    .journal-sidebar-hamburger .mobile-page-title { order: 0; }
-    .journal-sidebar-hamburger .tb-page-actions { order: 1; }
-
-    .drawer-mobile-only {
-        display: block;
-    }
-}
-
-.drawer-section {
-    padding: 0.6em 0.9em;
-    border-bottom: 1px solid var(--border-nb);
-}
-
-.drawer-section-label {
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--color-utility);
-    margin-bottom: 0.4em;
-}
-
-.drawer-section-body {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4em;
-}
-
-.drawer-link {
-    color: var(--color-tb-link);
-    text-decoration: none;
-    padding: 0.4em 0;
-    font-size: 14px;
-}
-
-.drawer-link:hover {
-    color: var(--color-tb-hover);
 }
 </style>
