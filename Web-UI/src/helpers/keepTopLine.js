@@ -1,9 +1,10 @@
-// Flat Page and Flat Page v2 scroll title and all on a phone, and only their
-// text scrolls otherwise. So the browser can't keep the place itself when a
-// phone is turned and the layout changes. By the time the app hears of the
-// turn the text is wrapped anew, so the line at the top is noted on scrolling.
+// The browser loses the place when a phone is turned and the layout changes.
+// Flat Page and Flat Page v2 even change what scrolls: title and all on a phone,
+// only their text otherwise. By the time the app hears of the turn the text is
+// wrapped anew, so the line at the top is noted on scrolling. Task lists and
+// boards keep their place by themselves.
 
-const WRITTEN = 'main:is(.PageType-FlatPage, .PageType-FlatPageV2)'
+const WRITTEN = 'main:is(.PageType-FlatPage, .PageType-FlatPageV2, .PageType-RichText, .PageType-VersatileCalculator, .PageType-Table)'
 const NOTE_EVERY = 100
 
 const topOf = (element) => element.getBoundingClientRect().top
@@ -33,14 +34,19 @@ function topAt({ node, offset }) {
     return topOf(range)
 }
 
+const textOf = (page) => page.querySelector('.page-container') ?? page.querySelector('.journal-page-entries')
+
 // What scrolls the text of `page` in the layout it has now.
 function scrollerOf(page) {
-    for (let element = page.querySelector('.page-container'); element; element = element.parentElement) {
+    for (let element = textOf(page); element; element = element.parentElement) {
         if (/auto|scroll/.test(getComputedStyle(element).overflowY) && element.scrollHeight > element.clientHeight) return element
         if (element === page) break
     }
     return null
 }
+
+// Where the text comes into sight: below the header row that a table keeps there.
+const edgeOf = (scroller, text) => Math.max(topOf(scroller), text.querySelector('.editable-table > thead th')?.getBoundingClientRect().bottom ?? 0)
 
 /** Follows which line of the written page on screen is at the top. `keep` is
  *  called once the other layout is in place and brings that line back there. */
@@ -55,11 +61,12 @@ export function followTopLine() {
         const scroller = scrollerOf(page)
         if (!scroller) return
         // Still where `keep` put it. Noting it again would lose up to a line on every turn.
-        if (line?.keptAt === scroller.scrollTop) return
-        const text = page.querySelector('.page-container')
+        if (line?.page === page && line.node.isConnected && line.keptAt === scroller.scrollTop) return
+        const text = textOf(page)
         const box = text.getBoundingClientRect()
-        const caret = scroller.scrollTop > 0 && caretAt(box.left + box.width / 2, topOf(scroller) + 2)
-        line = caret && text.contains(caret.node) ? { ...caret, page, path: pathTo(text, caret.node), below: topAt(caret) - topOf(scroller) } : null
+        const edge = edgeOf(scroller, text)
+        const caret = scroller.scrollTop > 0 && caretAt(box.left + box.width / 2, edge + 2)
+        line = caret && text.contains(caret.node) ? { ...caret, page, path: pathTo(text, caret.node), below: topAt(caret) - edge } : null
     }
 
     function onScroll({ target }) {
@@ -74,9 +81,9 @@ export function followTopLine() {
             timer = null
             const scroller = line?.page.isConnected && scrollerOf(line.page)
             if (!scroller) return
-            if (!line.node.isConnected) line.node = line.path.reduce((node, index) => node?.childNodes[index], line.page.querySelector('.page-container'))
+            if (!line.node.isConnected) line.node = line.path.reduce((node, index) => node?.childNodes[index], textOf(line.page))
             if (!line.node) return
-            scroller.scrollTop += topAt(line) - topOf(scroller) - line.below
+            scroller.scrollTop += topAt(line) - edgeOf(scroller, textOf(line.page)) - line.below
             line.keptAt = scroller.scrollTop
         },
         stop() {

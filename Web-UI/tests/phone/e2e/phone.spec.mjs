@@ -382,6 +382,37 @@ test.describe('phone, on a slow or failing connection and across profiles', () =
     await expect(profile.locator('option:checked')).toHaveText('Default')
   })
 
+  test('of two profiles picked while loading, the later one shows', async ({ page }) => {
+    await start(page, { open: 101 })
+    await openList(page)
+    await list(page).getByRole('button', { name: 'Sections' }).tap()
+    await expect(list(page).getByText('Recipes')).toBeVisible()
+    await page.route(/\/notebooks\?profile_id=5/, async (route) => {
+      await new Promise((done) => setTimeout(done, 1000))
+      await route.fulfill({ json: [{ id: 9, name: 'Office', expanded: true, sections: [{ id: 91, name: 'Meetings', notebook_id: 9 }] }], headers: { 'Access-Control-Allow-Origin': new URL(page.url()).origin, 'Access-Control-Allow-Credentials': 'true' } })
+    })
+    const late = page.waitForResponse(/profile_id=5/)
+    const profile = list(page).locator('.title select')
+    await profile.selectOption({ label: 'Work' })
+    await profile.selectOption({ label: 'Default' })
+    await late
+    await page.waitForTimeout(200)
+    await expect(profile.locator('option:checked')).toHaveText('Default')
+    await expect(list(page).getByText('Recipes')).toBeVisible()
+    await expect(list(page).getByText('Meetings')).toHaveCount(0)
+  })
+
+  test('a profile picked before the first notebooks are here closes the page of the other', async ({ page }) => {
+    const api = await serveNotebook(page, { open: 101 })
+    api.delay(/GET \/notebooks/, 1500)
+    await page.goto('/')
+    await openList(page)
+    await list(page).getByRole('button', { name: 'Sections' }).tap()
+    await list(page).locator('.title select').selectOption({ label: 'Work' })
+    await expect(openName(page)).toHaveText('Your pages')
+    await expect(page.getByText('About Shopping list')).toHaveCount(0)
+  })
+
   test('zooming in with two fingers does not lay the page out again', async ({ page }) => {
     await start(page, { open: 102 })
     const size = () => page.locator('.frame').evaluate((frame) => [frame.offsetTop, frame.offsetHeight])
@@ -404,6 +435,39 @@ test.describe('phone, on a slow or failing connection and across profiles', () =
     await loaded
     await page.waitForTimeout(200)
     await expect(openName(page)).toHaveText('Bills')
+  })
+
+  test('a page tapped after a result from another profile stays open', async ({ page }) => {
+    const api = await serveNotebook(page, { open: 101 })
+    api.pages.forEach((made) => (made.profile_id = made.section_id === 21 ? 5 : null))
+    await page.goto('/')
+    await expect(bar(page)).toBeVisible()
+    await search(page, 's')
+    await expect(row(page, 'Plan for the garden beds')).toBeVisible()
+    api.delay(/GET \/notebooks/, 1000)
+    const loaded = page.waitForResponse(/\/notebooks\?/)
+    await row(page, 'Plan for the garden beds').tap()
+    await row(page, 'Bills').tap()
+    await expect(openName(page)).toHaveText('Bills')
+    await loaded
+    await page.waitForTimeout(200)
+    await expect(openName(page)).toHaveText('Bills')
+    expect(new URL(page.url()).hash).toBe('')
+    // The result alone opens, in its own profile.
+    await search(page, 'plan')
+    await row(page, 'Plan for the garden beds').tap()
+    await expect(openName(page)).toHaveText('Plan for the garden beds')
+    expect(new URL(page.url()).hash).toBe('#work')
+    await openList(page)
+    await expect(list(page).locator('.title')).toContainText('Garden')
+  })
+
+  test('a title that could not be saved says so', async ({ page }) => {
+    const api = await start(page, { open: 101 })
+    api.fail(/PUT \/pages\/name\//)
+    await page.locator('h1.journal-page-title').tap()
+    await page.keyboard.type('x')
+    await expect(page.getByRole('alertdialog')).toContainText('Page Save Failed')
   })
 
   test('a history that fails to load says so and can be tried again', async ({ page }) => {
@@ -540,16 +604,28 @@ test.describe('phone, what a person does next', () => {
     await expect(page.locator('.journal-left-sidebar')).toBeVisible()
   })
 
-  for (const [kind, open, id, type] of [['Flat Page', 101, 101, 'FlatPage'], ['Flat Page v2', 101, 101, 'FlatPageV2'], ['page in a page group', 211, 212, 'FlatPage']]) {
+  const written = {
+    FlatPage: (lines) => lines.map((line) => `<div>${line}</div>`).join(''),
+    FlatPageV2: (lines) => JSON.stringify({ type: 'doc', content: lines.map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] })) }),
+    RichText: (lines) => JSON.stringify({ blocks: lines.map((text) => ({ type: 'paragraph', data: { text } })) }),
+    VersatileCalculator: (lines) => JSON.stringify({ sections: [{ lines }] }),
+    Table: (lines) => JSON.stringify({ columns: ['item', 'note', 'price'].map((name) => ({ name, label: name })), items: lines.map((item) => ({ item })), totals: {}, widths: {} }),
+  }
+  for (const [kind, open, id, type] of [
+    ['Flat Page', 101, 101, 'FlatPage'], ['Flat Page v2', 101, 101, 'FlatPageV2'], ['page in a page group', 211, 212, 'FlatPage'],
+    ['Rich Text', 101, 101, 'RichText'], ['calculator', 101, 101, 'VersatileCalculator'], ['Table', 101, 101, 'Table'],
+  ]) {
     test(`the line at the top stays there when the phone is turned, ${kind}`, async ({ page }) => {
       const api = await serveNotebook(page, { open })
       const made = api.pages.find((other) => other.id === id)
       const lines = Array.from({ length: 90 }, (_, i) => `Line ${i + 1} ${'and more words '.repeat((i % 3) * 5)}`)
       made.type = type
-      made.content = type === 'FlatPage' ? lines.map((line) => `<div>${line}</div>`).join('') : JSON.stringify({ type: 'doc', content: lines.map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] })) })
+      made.content = written[type](lines)
       await page.goto('/')
       const line = page.getByText(/^Line 40 /)
       await line.waitFor()
+      // Some editors go to their end once they are ready.
+      await page.waitForTimeout(500)
       await line.evaluate((element) => element.scrollIntoView({ block: 'start' }))
       await page.waitForTimeout(300)
       // How far the line is below the top edge of what scrolls it.
@@ -564,6 +640,22 @@ test.describe('phone, what a person does next', () => {
         await expect(page.locator(frame)).toBeVisible()
         await expect.poll(below).toBeLessThan(12)
       }
+
+      // Left and opened again, which draws the page anew.
+      await page.setViewportSize({ width: 390, height: 844 })
+      await expect.poll(below).toBeLessThan(12)
+      await page.waitForTimeout(200)
+      for (const name of ['Bills', api.pages.find((other) => other.id === open).name]) {
+        await search(page, name)
+        await list(page).locator('.page-row').first().tap()
+        await expect(openName(page)).toHaveText(name)
+      }
+      await expect.poll(() => line.isVisible()).toBe(true)
+      await expect.poll(below).toBeLessThan(12)
+      await page.waitForTimeout(200)
+      await page.setViewportSize({ width: 844, height: 390 })
+      await expect(page.locator('.journal-left-sidebar')).toBeVisible()
+      await expect.poll(below).toBeLessThan(12)
     })
   }
 
@@ -909,6 +1001,48 @@ test.describe('phone, on a slow connection while the person goes on', () => {
     await open('Long notes')
     await expect.poll(top, { timeout: 5000 }).toBe(900)
   })
+})
+
+for (const [place, open, own, id, other] of [
+  ['a section', 101, 'Shopping list', 101, '.page-sidebar-item >> text=Bills'],
+  ['a page group', 211, 'Spring', 212, 'text="Autumn"'],
+]) {
+  test(`a title typed just before another page of ${place} is opened stays with its own page`, async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 800 })
+    const api = await serveNotebook(page, { open })
+    await page.goto('/')
+    const title = page.locator('h1.journal-page-title', { hasText: own })
+    await title.click()
+    await page.keyboard.press('End')
+    await page.keyboard.type(' x')
+    await page.locator(other).first().click()
+    await expect.poll(() => api.pages.find((made) => made.id === id).name).toBe(`${own} x`)
+    expect(api.requests.filter(({ path }) => path.startsWith('/pages/name/')).map(({ path }) => path)).toEqual([`/pages/name/${id}`])
+  })
+}
+
+test('what was typed on a Rich Text page just before another page is opened is saved', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 })
+  const api = await serveNotebook(page, { open: 101 })
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  Object.assign(api.pages.find(({ id }) => id === 101), { type: 'RichText', content: JSON.stringify({ blocks: [{ type: 'paragraph', data: { text: 'Milk' } }] }) })
+  const open = (name) => page.locator('.page-sidebar-item', { hasText: name }).click()
+  const saves = () => api.requests.filter(({ method, path }) => method === 'PUT' && path === '/pages/101').map(({ body }) => JSON.parse(body.pageContent).blocks.map(({ data }) => data.text))
+  await page.goto('/')
+  await page.locator('.ce-paragraph').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' and bread')
+  await open('Bills')
+  await expect.poll(saves).toEqual([['Milk and bread']])
+  // Nothing typed, nothing saved.
+  await open('Shopping list')
+  await page.locator('.ce-paragraph').waitFor()
+  await page.waitForTimeout(1000)
+  await open('Bills')
+  await page.waitForTimeout(1200)
+  expect(saves()).toHaveLength(1)
+  expect(errors).toEqual([])
 })
 
 test('a wide window keeps the sidebars, and a narrow one swaps them for the bar', async ({ page }) => {

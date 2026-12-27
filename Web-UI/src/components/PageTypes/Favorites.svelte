@@ -23,6 +23,7 @@ let pageContextMenuHasOpenModal = false
 $: fetchPages(pageId)
 
 import fetchPlus from '../../helpers/fetchPlus.js'
+import { tellSaveFailed } from '../../helpers/pageRevisions.js'
 import Page from '../Page.svelte'
 import debounce from '../../helpers/debounce.js'
 import PageNav from '../PageNav.svelte'
@@ -107,12 +108,13 @@ function fetchPages(pageId) {
     }
 }
 
-const updatePageName = debounce(function (e) {
-    fetchPlus.put(`/pages/name/${activePage.id}`, {
-        pageName: e.target.innerText,
-    })
-    const page = pages.find((page) => page.id === activePage.id)
-    page.name = e.target.innerText
+// Another page can be open by the time it is saved.
+const updatePageName = (e) => savePageName(activePage.id, e.target.innerText)
+const savePageName = debounce(function (pageId, pageName) {
+    fetchPlus.put(`/pages/name/${pageId}`, { pageName }).catch(tellSaveFailed)
+    const page = pages.find((page) => page.id === pageId)
+    if (!page) return
+    page.name = pageName
     pages = pages
 }, 500)
 

@@ -1,7 +1,8 @@
 <script>
 import { showConfirm } from '../../helpers/dialogs.js'
 import { createEventDispatcher } from 'svelte'
-import { dndzone } from 'svelte-dnd-action'
+import { dndzone, dragHandle, dragHandleZone } from 'svelte-dnd-action'
+import { isTouchPrimary } from '../../actions/touchGuard.js'
 import TableStatsChart from './TableStatsChart.svelte'
 import TableStatsEditModal from '../Modals/TableStatsEditModal.svelte'
 import AIChatPanel from '../AIChatPanel.svelte'
@@ -17,6 +18,12 @@ const dispatch = createEventDispatcher()
 
 const SPAN_LABELS = { 2: '1/3', 3: '1/2', 4: '2/3', 6: 'Full' }
 const SPAN_OPTIONS = [2, 3, 4, 6]
+
+// A mouse drags a card from anywhere on it. A finger scrolls there, so on a
+// touch screen only the handle drags.
+const isTouch = isTouchPrimary()
+const dragZone = isTouch ? dragHandleZone : dndzone
+const handleOfZone = isTouch ? dragHandle : () => {}
 
 // Local display copy — needed so DND consider events (drag animation) update
 // immediately without waiting for the parent to round-trip the prop.
@@ -202,7 +209,7 @@ function addSelectedWidgets() {
 <div class="stats">
     <div
         class="widget-grid"
-        use:dndzone={{ items: displayWidgets, flipDurationMs: 150, dragDisabled: !editMode, dropTargetStyle: {} }}
+        use:dragZone={{ items: displayWidgets, flipDurationMs: 150, dragDisabled: !editMode, dropTargetStyle: {} }}
         on:consider={handleDndConsider}
         on:finalize={handleDndFinalize}
     >
@@ -212,7 +219,12 @@ function addSelectedWidgets() {
                 <div class="widget">
                     <div class="widget-header">
                         {#if editMode}
-                            <span class="drag-handle" title="Drag to reorder">⠿</span>
+                            <span
+                                class="drag-handle"
+                                title="Drag to reorder"
+                                aria-label={isTouch ? 'Drag to reorder' : undefined}
+                                use:handleOfZone
+                            >⠿</span>
                         {/if}
                         <span class="widget-title" style:text-align={widget.align ?? 'left'}>{widget.title}</span>
                         {#if editMode}
@@ -393,6 +405,14 @@ function addSelectedWidgets() {
     cursor: grab;
     flex-shrink: 0;
     margin-right: 2px;
+}
+@media (pointer: coarse) {
+    /* As large as a finger, looking and standing the same */
+    .drag-handle {
+        padding: 12px;
+        margin: -12px -10px -12px -12px;
+        touch-action: none;
+    }
 }
 
 .widget-body {

@@ -10,6 +10,7 @@ import { getTheme, setTheme as persistTheme, initTheme } from '../helpers/theme.
 import { shouldShowPageNav } from '../helpers/pageCapabilities.js'
 import { replaceAddress, whenAllClosed } from '../helpers/phoneBack.js'
 import { askUncrossed } from '../helpers/pageListAnswers.js'
+import { tellSaveFailed } from '../helpers/pageRevisions.js'
 import { followTopLine } from '../helpers/keepTopLine.js'
 import { keepUnlocked } from '../helpers/unlockedPages.js'
 import { phoneFrame } from '../helpers/phoneFrame.js'
@@ -200,8 +201,12 @@ async function deleteProfile(profileId) {
 
 let firstLoadFetchNotebooks = true
 let notebooksRequest = null
+// The profile it asks for.
+let notebooksProfileId = null
 // The phone's list says so.
 let notebooksFailed = false
+// The notebooks openPageAnywhere already has of the profile it switches to.
+let notebooksAhead = null
 
 function retryNotebooks() {
     fetchProfiles()
@@ -228,19 +233,27 @@ function fetchNotebooks(profileId = null) {
             }
         }
     }
+    // Also one picked before the first notebooks were here.
+    const isOtherProfile = notebooksRequest !== null && profileId !== notebooksProfileId
+    notebooksProfileId = profileId
     notebooksFailed = false
-    notebooksRequest = fetchPlus.get(`/notebooks?profile_id=${profileId}`).then((response) => {
+    const ahead = notebooksAhead?.profileId === profileId ? notebooksAhead.notebooks : null
+    notebooksAhead = null
+    const request = Promise.resolve(ahead ?? fetchPlus.get(`/notebooks?profile_id=${profileId}`)).then((response) => {
+        // Another profile was picked meanwhile, and its notebooks are on their way.
+        if (request !== notebooksRequest) return
         notebooks = response
-        if (!firstLoadFetchNotebooks) {
+        if (!firstLoadFetchNotebooks || isOtherProfile) {
             pages = []
             activeSection = {}
             activePage = {}
         }
         firstLoadFetchNotebooks = false
     }).catch((failure) => {
-        notebooksFailed = true
+        if (request === notebooksRequest) notebooksFailed = true
         throw failure
     })
+    notebooksRequest = request
 }
 
 $: fetchNotebooks(selectedProfileId)
@@ -628,13 +641,14 @@ const notebookMenuItems = [
 
 import debounce from '../helpers/debounce.js'
 
-const updatePageName = debounce(function (e) {
-    fetchPlus.put(`/pages/name/${activePage.id}`, {
-        pageName: e.target.innerText,
-    })
-    let page = pages.find((page) => page.id === activePage.id)
-    page.name = e.target.innerText
-    localStorage.setItem('activePage', JSON.stringify(page))
+// Another page or section can be open by the time it is saved.
+const updatePageName = (e) => savePageName(activePage.id, e.target.innerText)
+const savePageName = debounce(function (pageId, pageName) {
+    fetchPlus.put(`/pages/name/${pageId}`, { pageName }).catch(tellSaveFailed)
+    const page = pages.find((page) => page.id === pageId)
+    if (!page) return
+    page.name = pageName
+    if (pageId === activePage.id) localStorage.setItem('activePage', JSON.stringify(page))
     pages = pages
 }, 500)
 
@@ -843,13 +857,17 @@ async function openPageAnywhere(page, sectionPages, isWanted) {
     const { id, section_id: sectionId, parent_id: groupId, profile_id: profileId } = page
     const topId = groupId ?? id
     if (sectionId !== activeSection.id) {
-        const ahead = sectionPages ?? (await fetchPlus.get(`/pages/${sectionId}`))
+        const isOtherProfile = profileId !== undefined && profileId !== selectedProfileId
+        const [ahead, notebooksOfProfile] = await Promise.all([
+            sectionPages ?? fetchPlus.get(`/pages/${sectionId}`),
+            isOtherProfile ? fetchPlus.get(`/notebooks?profile_id=${profileId}`) : null,
+        ])
         if (!isWanted()) return
-        if (profileId !== undefined && profileId !== selectedProfileId) {
+        if (isOtherProfile) {
+            notebooksAhead = { profileId, notebooks: notebooksOfProfile }
             selectedProfileId = profileId
             await tick()
             await notebooksRequest
-            if (!isWanted()) return
         }
         // loadPages opens the page saved here once it has the section's pages.
         localStorage.setItem('activePage', JSON.stringify({ id: topId }))

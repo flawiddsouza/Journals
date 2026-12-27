@@ -85,6 +85,15 @@ class PageLinkInlineTool {
 }
 
 let editor
+// The editor tells of a change only after a pause of 0.4 seconds.
+let isChangeUntold = false
+let isClosed = false
+
+async function takeContent() {
+    isChangeUntold = false
+    pageContent = await editor.save()
+    savePageContent()
+}
 
 async function uploadByFile(file) {
     const data = new FormData()
@@ -199,13 +208,13 @@ function pageContainerMounted(element) {
             new DragDrop(editor)
             pageContainer.addEventListener('keydown', handlePageLinkKeydown, true)
             loaded = true
+            editor.on('block changed', () => (isChangeUntold = true))
             editor.focus(true)
             const scrollContainer = document.querySelector('main.journal-page')
             scrollContainer.scrollTop = scrollContainer.scrollHeight
         },
-        async onChange() {
-            pageContent = await editor.save()
-            savePageContent()
+        onChange() {
+            if (!isClosed) takeContent()
         },
     })
 }
@@ -222,11 +231,14 @@ function getPageContentHTML() {
 
 $: pageContentParsed = pageContent ? getPageContentHTML() : ''
 
-onDestroy(() => {
+onDestroy(async () => {
+    isClosed = true
     if (editor) {
         if (pageContainer) {
             pageContainer.removeEventListener('keydown', handlePageLinkKeydown, true)
         }
+        // What was typed last, before the editor lets go of it.
+        if (isChangeUntold) await takeContent()
         editor.destroy()
     }
 })
