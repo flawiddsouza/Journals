@@ -1712,3 +1712,231 @@ html.phone-frame:not(#_) .phone-table > .table-note {
 .phone-bar .row-menu.menu .danger {
     color: var(--color-danger);
 }
+
+/* ── BOARDS ── */
+/* Not under .kanban-container: a card or board that is dragged hangs on <body>. */
+html.phone-frame:not(#_) .kanban-container {
+    padding: 12px 0;
+}
+
+html.phone-frame:not(#_) .kanban-boards {
+    gap: 12px;
+    min-height: 0;
+    padding: 0 16px;
+}
+
+html.phone-frame:not(#_) .kanban-board {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--color-section) 6%, var(--bg-center));
+}
+
+html.phone-frame:not(#_) .kanban-board-header {
+    padding: 4px 4px 4px 0;
+    border-color: var(--line);
+}
+
+html.phone-frame:not(#_) .board-title-row {
+    flex: 1;
+    min-width: 0;
+    gap: 0;
+}
+
+html.phone-frame:not(#_) .kanban-board-header h2 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+html.phone-frame:not(#_) .board-actions {
+    gap: 0;
+}
+
+html.phone-frame:not(#_) .kanban-cards {
+    padding: 8px;
+}
+
+html.phone-frame:not(#_) .kanban-cards[data-empty-message]::before {
+    color: var(--quiet);
+    font-style: normal;
+}
+
+html.phone-frame:not(#_) :is(.kanban-board, .kanban-card) .drag-handle {
+    width: 44px;
+    height: 44px;
+    margin: 0;
+}
+
+html.phone-frame:not(#_) :is(.kanban-board, .kanban-card) .drag-handle::before,
+html.phone-frame:not(#_) :is(.kanban-board, .kanban-card) .drag-handle::after {
+    left: 13px;
+    right: 13px;
+    height: 2px;
+    background: var(--quiet);
+}
+
+html.phone-frame:not(#_) :is(.kanban-board, .kanban-card) .drag-handle::before {
+    top: 18px;
+}
+
+html.phone-frame:not(#_) :is(.kanban-board, .kanban-card) .drag-handle::after {
+    bottom: 18px;
+}
+
+html.phone-frame:not(#_) :is(.kanban-board, .kanban-card) .icon-button {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    color: var(--color-tb-link);
+    font-size: 20px;
+}
+
+html.phone-frame:not(#_) :is(.kanban-board, .kanban-card) .icon-button.delete {
+    font-size: 24px;
+}
+
+html.phone-frame:not(#_) :is(.kanban-board, .kanban-card) .icon-button.delete:hover {
+    color: #e11d48;
+}
+
+/* Each button beside what it changes: the title in the first row, the
+   description in the second, the card itself in the third. */
+html.phone-frame:not(#_) .kanban-card {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px 44px;
+    align-items: start;
+    margin-bottom: 8px;
+    padding: 2px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    box-shadow: none;
+    background: var(--bg-section-active);
+    color: var(--color-section);
+}
+
+html.phone-frame:not(#_) :is(.kanban-card-header, .card-actions) {
+    display: contents;
+}
+
+html.phone-frame:not(#_) .kanban-card .drag-handle {
+    grid-area: 1 / 1;
+}
+
+html.phone-frame:not(#_) .kanban-card :is(h3, .card-title-input) {
+    grid-area: 1 / 2 / auto / 4;
+}
+
+html.phone-frame:not(#_) .kanban-card h3 {
+    padding: 12px 0;
+    line-height: 20px;
+}
+
+html.phone-frame:not(#_) .kanban-card :is(.kanban-card-description, .card-description-input) {
+    grid-area: 2 / 1 / auto / 4;
+}
+
+html.phone-frame:not(#_) .kanban-card-description {
+    margin: 0;
+    padding: 2px 0 10px 12px;
+    color: inherit;
+    font-size: 15px;
+    line-height: 20px;
+}
+
+html.phone-frame:not(#_) .kanban-card-timestamp {
+    grid-area: 3 / 1 / auto / 3;
+    align-self: center;
+    margin: 0;
+    padding: 4px 0 4px 12px;
+    color: var(--quiet);
+    font-size: 12px;
+    font-style: normal;
+    line-height: 16px;
+}
+
+html.phone-frame:not(#_) .card-actions > :nth-child(1) {
+    grid-area: 1 / 4;
+}
+
+html.phone-frame:not(#_) .card-actions > :nth-child(2) {
+    grid-area: 3 / 3;
+}
+
+html.phone-frame:not(#_) .card-actions > :nth-child(3) {
+    grid-area: 3 / 4;
+}
+
+html.phone-frame:not(#_) .kanban-card:has(.kanban-card-description, .card-description-input) .card-actions > :nth-child(2) {
+    grid-area: 2 / 4;
+}
+
+html.phone-frame:not(#_) .kanban-card:has(.kanban-card-description, .card-description-input) .kanban-card-timestamp {
+    grid-column-end: 4;
+}
+
+html.phone-frame:not(#_) :is(.card-title-input, .card-description-input) {
+    width: 100%;
+    margin: 4px 0;
+    padding: 8px;
+    border: 0;
+    border-radius: 4px;
+    outline: 2px solid var(--color-pa-btn);
+    outline-offset: -2px;
+    background: var(--bg-center);
+    color: inherit;
+    font-size: 16px;
+    line-height: 20px;
+}
+
+html.phone-frame:not(#_) .card-description-input {
+    width: calc(100% - 4px);
+    margin-left: 4px;
+    resize: none;
+    field-sizing: content;
+}
+
+html.phone-frame:not(#_) .add-board {
+    margin-left: calc(16px + var(--boards) * (300px + 12px));
+    padding-right: 16px;
+}
+
+html.phone-frame:not(#_) .add-board button {
+    min-height: 52px;
+    padding: 0 18px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--color-section) 6%, var(--bg-center));
+    color: var(--color-tb-link);
+    font-size: 15px;
+}
+
+/* A narrow window on a computer has no handles, as a mouse drags from anywhere. */
+html.phone-frame:not(#_) .kanban-board-header:not(:has(.drag-handle)) {
+    padding-left: 12px;
+}
+
+html.phone-frame:not(#_) .kanban-card:not(:has(.drag-handle)) :is(h3, .card-title-input) {
+    grid-column-start: 1;
+}
+
+html.phone-frame:not(#_) .kanban-card:not(:has(.drag-handle)) h3 {
+    padding-left: 12px;
+}
+
+html.phone-frame:not(#_) .kanban-card:not(:has(.drag-handle)) .card-title-input {
+    width: calc(100% - 4px);
+    margin-left: 4px;
+}
+
+/* No buttons either, and no room left for them. */
+html.phone-frame:not(#_) .view-only .kanban-board-header {
+    padding: 12px;
+}
+
+html.phone-frame:not(#_) .view-only .kanban-card h3 {
+    grid-column-end: 5;
+    padding: 10px 12px;
+}
+
+html.phone-frame:not(#_) .view-only .kanban-card-description {
+    grid-column-end: 5;
+    padding: 0 12px 6px;
+}

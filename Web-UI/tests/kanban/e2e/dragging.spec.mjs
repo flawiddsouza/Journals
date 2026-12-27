@@ -198,6 +198,19 @@ test('a title opened during a keyboard drag can be typed in, and the arrows stay
     await expect.poll(() => lastSaved(saves)?.[0]).toEqual(['To Do', ['Paint fence!s', 'Call plumber', 'Sort photos']])
 })
 
+test('Enter in an emptied title asks before the card is deleted', async ({ page }) => {
+    await openKanban(page)
+    await page.locator('.kanban-card', { hasText: 'Paint fence' }).getByTitle('Edit Title').click()
+    await page.keyboard.press('Control+a')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.app-dialog-message')).toHaveText('Are you sure you want to delete this card?')
+    await page.waitForTimeout(300)
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await expect(page.locator('.app-dialog')).toHaveCount(0)
+    expect((await onScreen(page))[0][1]).toEqual(['Paint fence', 'Call plumber', 'Sort photos'])
+})
+
 test('a board dropped in the empty space right of the last one becomes the last', async ({ page }) => {
     await page.setViewportSize({ width: 1500, height: 820 })
     const saves = await openKanban(page)

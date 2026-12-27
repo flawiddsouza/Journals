@@ -8,9 +8,14 @@ export let style = ''
 
 import fetchPlus from '../../helpers/fetchPlus.js'
 import { dndzone, dragHandleZone, dragHandle } from 'svelte-dnd-action'
+import { onDestroy, tick } from 'svelte'
 import { flip } from 'svelte/animate'
 import { saveSoon } from '../../helpers/pageLeaving.js'
 import { isTouchPrimary } from '../../actions/touchGuard.js'
+import { holdOutsideChanges } from '../../helpers/outsideChanges.js'
+import { phoneFrame } from '../../helpers/phoneFrame.js'
+import { writingTools } from '../../helpers/phoneWriting.js'
+import { shortName } from '../../helpers/string.js'
 
 let pageContent = null
 let loaded = false
@@ -155,8 +160,14 @@ const withTitle = (key, value) =>
         ? { ...value, title: titlesBefore[value.id] }
         : value
 
+// Set once this board is off the screen. An open field still loses the focus and
+// a drag still ends then, and when the page was loaded again after a change on
+// another device, saving the old copy would undo that change. What was typed has
+// been saved by then.
+let gone = false
+
 const savePageContent = saveSoon(function () {
-    if (pageId === null) {
+    if (pageId === null || gone) {
         return
     }
 
@@ -166,6 +177,8 @@ const savePageContent = saveSoon(function () {
         })
         .catch(tellSaveFailed)
 }, 500)
+// After saveSoon's own, which sends what is still waiting.
+onDestroy(() => (gone = true))
 
 function handleAddCard(boardId) {
     const board = boards.find((b) => b.id === boardId)
@@ -211,6 +224,7 @@ function handleEditCardDescription(boardId, cardId) {
 }
 
 function saveCardTitle(boardId, cardId, newTitle) {
+    if (gone) return
     const board = boards.find((b) => b.id === boardId)
     if (board) {
         const card = board.cards.find((c) => c.id === cardId)
@@ -227,11 +241,25 @@ function saveCardTitle(boardId, cardId, newTitle) {
                 // Remove empty cards with no description
                 handleDeleteCard(boardId, cardId)
             } else {
-                // If empty but has description, revert to previous title
-                setCardEditing(cardId, false)
+                returnTitle(card)
             }
         }
     }
+}
+
+/** An emptied title gets the name back that the page is saved with. */
+function returnTitle(card) {
+    if (!card.title.trim()) card.title = titlesBefore[card.id] ?? ''
+    setCardEditing(card.id, false)
+    boards = boards // trigger svelte reactivity
+}
+
+/** Enter only leaves the title, which saves it. A press that went on would
+ *  answer the question about an emptied card as soon as it shows. */
+function leaveOnEnter(e) {
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    e.currentTarget.blur()
 }
 
 function saveCardDescription(boardId, cardId, newDescription) {
@@ -249,20 +277,62 @@ function saveCardDescription(boardId, cardId, newDescription) {
     }
 }
 
+/** Which card's field is written in, and where in it. */
+function noteField(field) {
+    const { value, selectionStart, selectionEnd } = field
+    return {
+        cardId: field.dataset.cardId,
+        isDescription: field.matches('textarea'),
+        selection: value && [selectionStart, selectionEnd],
+    }
+}
+
+/** Opens the field again on the board loaded in place of the one it was on. */
+async function openField({ cardId, isDescription, selection }) {
+    const board = boards.find(({ cards }) => cards.some(({ id }) => id === cardId))
+    if (!board) return
+    if (isDescription) handleEditCardDescription(board.id, cardId)
+    else handleEditCard(board.id, cardId)
+    await tick()
+    const field = document.activeElement
+    if (selection) field.setSelectionRange?.(...selection)
+    // An emptied title is back with its name, for the next letter to replace.
+    else field.select?.()
+}
+
+/** Asks with `dialog`. The page is not loaded again until it is answered: the
+ *  answer would go into the old copy, and that would be saved over the new one. */
+async function ask(dialog, ...about) {
+    const release = holdOutsideChanges()
+    try {
+        return await dialog(...about)
+    } finally {
+        release()
+    }
+}
+
 async function handleDeleteCard(boardId, cardId) {
     const board = boards.find((b) => b.id === boardId)
-    if (board) {
-        if (await showConfirm('Are you sure you want to delete this card?', { confirmLabel: 'Delete', danger: true })) {
+    const card = board?.cards.find((c) => c.id === cardId)
+    if (card) {
+        const name = shortName(card.title.trim() || titlesBefore[cardId] || '')
+        const question =
+            $phoneFrame && name
+                ? `Delete the card "${name}"?`
+                : 'Are you sure you want to delete this card?'
+        if (await ask(showConfirm, question, { confirmLabel: 'Delete', danger: true })) {
             board.cards = board.cards.filter((c) => c.id !== cardId)
             delete editState.cards[cardId]
             boards = boards // trigger svelte reactivity
             savePageContent()
+        } else if (!card.title.trim()) {
+            returnTitle(card)
         }
     }
 }
 
 async function handleAddBoard() {
-    const boardTitle = await showPrompt('Enter board title:')
+    const boardTitle = await ask(showPrompt, 'Enter board title:')
     if (boardTitle && boardTitle.trim()) {
         const now = new Date().toISOString()
         boards.push({
@@ -280,7 +350,7 @@ async function handleAddBoard() {
 async function handleEditBoard(boardId) {
     const board = boards.find((b) => b.id === boardId)
     if (board) {
-        const boardTitle = await showPrompt('Edit board title:', board.title)
+        const boardTitle = await ask(showPrompt, 'Edit board title:', board.title)
         if (boardTitle && boardTitle.trim()) {
             board.title = boardTitle
             // Update the updatedAt timestamp
@@ -295,7 +365,8 @@ async function handleDeleteBoard(boardId) {
     const board = boards.find((b) => b.id === boardId)
     if (board) {
         if (
-            await showConfirm(
+            await ask(
+                showConfirm,
                 `Are you sure you want to delete the "${board.title}" board and all its cards?`,
                 { confirmLabel: 'Delete', danger: true },
             )
@@ -340,6 +411,24 @@ function handleBoardsDndFinalize(e) {
     savePageContent()
 }
 
+// Cards are taller in the phone layout, so turning a phone would leave other cards
+// in sight. This hears of the turn just before the layout changes.
+let container = null
+const topOf = (element) => element.getBoundingClientRect().top
+
+onDestroy(
+    phoneFrame.subscribe(() => {
+        const places = []
+        for (const column of container?.querySelectorAll('.kanban-cards') ?? []) {
+            const card = [...column.children].find((each) => topOf(each) + each.offsetHeight > topOf(column))
+            if (column.scrollTop > 0 && card) places.push({ column, card, above: (topOf(column) - topOf(card)) / card.offsetHeight })
+        }
+        tick().then(() => {
+            for (const { column, card, above } of places) column.scrollTop += topOf(card) + above * card.offsetHeight - topOf(column)
+        })
+    }),
+)
+
 /** A click ends a drag that the keyboard started, as Escape does. The library
  *  would start dragging the clicked board instead, which takes the focus from
  *  the title or description the click opened. */
@@ -352,7 +441,14 @@ function endKeyboardDrag() {
      when a drag starts from the keyboard, so "Add Board" sits over the zone and
      an empty board's text comes from CSS. -->
 <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-<div class="kanban-container" {style} on:click|capture={endKeyboardDrag}>
+<div
+    bind:this={container}
+    class="kanban-container"
+    class:view-only={viewOnly}
+    {style}
+    use:writingTools={{ hint: 'Card', tools: [], noteField, openField }}
+    on:click|capture={endKeyboardDrag}
+>
     {#if loaded}
         {#if isTouch}
             <!-- The finger decides where a drop lands, as the middle of a card is
@@ -456,13 +552,7 @@ function endKeyboardDrag() {
                                                         card.id,
                                                         card.title,
                                                     )}
-                                                on:keydown={(e) =>
-                                                    e.key === 'Enter' &&
-                                                    saveCardTitle(
-                                                        board.id,
-                                                        card.id,
-                                                        card.title,
-                                                    )}
+                                                on:keydown={leaveOnEnter}
                                                 use:selectTextOnMount
                                                 data-card-id={card.id}
                                                 autofocus
@@ -518,6 +608,7 @@ function endKeyboardDrag() {
                                     {#if getCardEditState(card.id).isEditingDescription && !viewOnly}
                                         <textarea
                                             class="card-description-input"
+                                            data-card-id={card.id}
                                             bind:value={card.description}
                                             on:input={savePageContent}
                                             on:blur={() =>
@@ -635,13 +726,7 @@ function endKeyboardDrag() {
                                                         card.id,
                                                         card.title,
                                                     )}
-                                                on:keydown={(e) =>
-                                                    e.key === 'Enter' &&
-                                                    saveCardTitle(
-                                                        board.id,
-                                                        card.id,
-                                                        card.title,
-                                                    )}
+                                                on:keydown={leaveOnEnter}
                                                 use:selectTextOnMount
                                                 data-card-id={card.id}
                                                 autofocus
@@ -696,6 +781,7 @@ function endKeyboardDrag() {
                                     {#if getCardEditState(card.id).isEditingDescription && !viewOnly}
                                         <textarea
                                             class="card-description-input"
+                                            data-card-id={card.id}
                                             bind:value={card.description}
                                             on:input={savePageContent}
                                             on:blur={() =>
@@ -736,10 +822,7 @@ function endKeyboardDrag() {
             </section>
         {/if}
         {#if !viewOnly}
-            <div
-                class="add-board"
-                style:margin-left="calc({boards.length} * (300px + 1rem))"
-            >
+            <div class="add-board" style:--boards={boards.length}>
                 <button on:click={handleAddBoard}>Add Board +</button>
             </div>
         {/if}
@@ -910,6 +993,7 @@ function endKeyboardDrag() {
 .add-board {
     grid-area: 1 / 1;
     justify-self: start;
+    margin-left: calc(var(--boards) * (300px + 1rem));
     display: flex;
     align-items: flex-start;
     min-width: fit-content;

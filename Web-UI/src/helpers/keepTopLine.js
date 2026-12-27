@@ -2,7 +2,7 @@
 // Flat Page, Flat Page v2 and Task List even change what scrolls: title and all
 // on a phone, only their text otherwise. By the time the app hears of the turn
 // the text is wrapped anew, so the line at the top is noted on scrolling. Boards
-// keep their place by themselves.
+// do this themselves, in Kanban.svelte.
 
 const WRITTEN = 'main:is(.PageType-FlatPage, .PageType-FlatPageV2, .PageType-RichText, .PageType-VersatileCalculator, .PageType-Table, .PageType-TaskList)'
 const NOTE_EVERY = 100

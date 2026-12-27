@@ -6,9 +6,12 @@ import { get, writable } from 'svelte/store'
 import { onPhoneBack } from './phoneBack.js'
 import { phoneFrame } from './phoneFrame.js'
 
-/** `{ isTitle, tools, more }` while a page is written in, else null. A tool is
- *  `{ label, run }` with an `icon` or the `word` it shows. `more` are the tools
- *  behind the plus button. A table's cell has `{ cell }` instead, for CellBar. */
+/** `{ hint, tools, more }` while a page is written in, else null. `hint` is a word
+ *  for what is written in, such as "Card". A tool is `{ label, run }` with an
+ *  `icon` or the `word` it shows. `more` are the tools behind the plus button. A
+ *  table's cell has `{ cell }` instead, for CellBar. A page whose fields open for
+ *  writing has `noteField(field)` and `openField(noted)`, for when it is loaded
+ *  again in place. */
 export const writing = writable(null)
 
 const FIELD = '[contenteditable]:not([contenteditable="false"]), textarea, input:not([type="checkbox"])'
@@ -40,10 +43,12 @@ export function writingTools(element, offer) {
     }
 }
 
+const offerAround = (element) => [...editors].find(([text]) => text.contains(element))?.[1]
+
 function offerFor(element) {
     if (!element?.matches?.(FIELD)) element = element?.closest?.('[contenteditable]:not([contenteditable="false"])')
     if (!element) return null
-    if (element.matches('h1.journal-page-title')) return { isTitle: true, tools: [], more: [] }
+    if (element.matches('h1.journal-page-title')) return { hint: 'Page name', tools: [], more: [] }
     for (const [text, offer] of editors) if (text.contains(element)) return offer && { more: [], ...offer }
     return element.closest(PLAIN) ? { tools: [], more: [] } : null
 }
@@ -120,6 +125,8 @@ const childIndex = (node) => Array.prototype.indexOf.call(node.parentNode.childN
 
 /** Where the caret is under `content`, or null when nobody writes there. */
 export function noteCaret(content) {
+    const noteField = field && content?.contains(field) && offerAround(field)?.noteField
+    if (noteField) return { noted: noteField(field) }
     const { focusNode, focusOffset } = window.getSelection()
     if (!get(writing) || !field || !content?.contains(field) || !field.contains(focusNode)) return null
     const path = []
@@ -127,9 +134,10 @@ export function noteCaret(content) {
     return { path, offset: focusOffset }
 }
 
-export function returnCaret(content, { path, offset }) {
+export function returnCaret(content, { noted, path, offset }) {
     // Something else was opened or tapped meanwhile.
     if (document.activeElement !== document.body) return
+    if (noted) return [...editors].find(([text]) => content.contains(text))?.[1]?.openField?.(noted)
     let node = content
     for (const index of path) node = node.childNodes[Math.min(index, node.childNodes.length - 1)] ?? node
     const element = node.nodeType === 1 ? node : node.parentElement

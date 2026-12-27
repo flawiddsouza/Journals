@@ -673,12 +673,24 @@ test.describe('phone, what a person does next', () => {
     await page.goto('/')
     const column = page.locator('.kanban-cards').first()
     await expect(column).toContainText('Card 9')
-    const place = () => column.evaluate((element) => element.scrollTop)
-    await column.evaluate((element) => (element.scrollTop = 300))
+    // The card at the top, and how much of it is above the edge. Cards have another
+    // height in the other layout.
+    const place = () => column.evaluate((element) => {
+      const edge = element.getBoundingClientRect().top
+      const boxes = [...element.children].map((card) => card.getBoundingClientRect())
+      const first = boxes.findIndex(({ bottom }) => bottom > edge)
+      return first + (edge - boxes[first].top) / boxes[first].height
+    })
+    await column.evaluate((element) => (element.scrollTop = 1500))
+    const before = await place()
+    expect(before).toBeGreaterThan(5)
     for (const [width, height, frame] of [[844, 390, '.journal-left-sidebar'], [390, 844, '.phone-bar']]) {
       await page.setViewportSize({ width, height })
       await expect(page.locator(frame)).toBeVisible()
-      expect(await place()).toBe(300)
+      await expect.poll(async () => Math.abs((await place()) - before)).toBeLessThan(0.05)
+      // Nothing moves it later on.
+      await page.waitForTimeout(300)
+      expect(Math.abs((await place()) - before)).toBeLessThan(0.05)
     }
   })
 

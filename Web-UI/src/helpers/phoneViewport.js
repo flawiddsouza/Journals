@@ -7,6 +7,23 @@ const EDITABLE = '[contenteditable]:not([contenteditable="false"]), input, texta
 // Room for a browser bar coming and going, which is no keyboard.
 const BROWSER_BAR = 100
 
+const LAYS_OUT_TEXT = ['font', 'letterSpacing', 'padding', 'border']
+
+/** Where the caret is in a text box, which only a copy of its text can tell. */
+function caretInTextBox(box) {
+    const style = getComputedStyle(box)
+    const copy = document.createElement('div')
+    const mark = document.createElement('span')
+    LAYS_OUT_TEXT.forEach((name) => (copy.style[name] = style[name]))
+    Object.assign(copy.style, { position: 'fixed', visibility: 'hidden', width: `${box.offsetWidth}px`, whiteSpace: 'pre-wrap', overflowWrap: 'break-word' })
+    copy.append(box.value.slice(0, box.selectionEnd), mark, box.value.slice(box.selectionEnd))
+    document.body.append(copy)
+    const { top, height } = mark.getBoundingClientRect()
+    const below = top - copy.getBoundingClientRect().top
+    copy.remove()
+    return { top: box.getBoundingClientRect().top + below - box.scrollTop, height }
+}
+
 // The line being typed stays above the keyboard once the page got shorter.
 function keepCaretInSight() {
     const field = document.activeElement
@@ -16,7 +33,7 @@ function keepCaretInSight() {
     if (!scroller) return
     const selection = window.getSelection()
     const range = selection.rangeCount && field.contains(selection.focusNode) ? selection.getRangeAt(0) : null
-    const caret = range?.getClientRects()[0] ?? field.getBoundingClientRect()
+    const caret = field.matches('textarea') ? caretInTextBox(field) : (range?.getClientRects()[0] ?? field.getBoundingClientRect())
     const below = caret.top + Math.min(caret.height, 40) + 16 - scroller.getBoundingClientRect().bottom
     if (below > 0) scroller.scrollTop += below + 24
 }

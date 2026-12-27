@@ -6,7 +6,7 @@ import { onPhoneBack } from '../../helpers/phoneBack.js'
 import { holdOutsideChanges } from '../../helpers/outsideChanges.js'
 import { stopWriting } from '../../helpers/phoneWriting.js'
 
-export let isTitle = false
+export let hint = null
 export let tools = []
 export let more = []
 
@@ -41,8 +41,8 @@ function closeFromOutside({ target }) {
 <!-- The press is kept from taking the focus, so the keyboard and the caret stay. -->
 <!-- svelte-ignore a11y-no-static-element-interactions -->
 <div class="phone-bar writing" role="toolbar" aria-label="Writing" tabindex="-1" on:mousedown|preventDefault>
-    {#if isTitle}
-        <span class="hint">Page name</span>
+    {#if hint}
+        <span class="hint">{hint}</span>
     {/if}
     {#each tools as tool (tool.label)}
         {#if tool.icon}
