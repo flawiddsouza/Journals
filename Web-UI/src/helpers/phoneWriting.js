@@ -1,6 +1,7 @@
 // Writing in a page on a phone: which field has the caret, and the buttons for
 // it that stand on the keyboard in place of the bar.
 
+import { Selection } from '@tiptap/pm/state'
 import { format } from 'date-fns'
 import { get, writable } from 'svelte/store'
 import { onPhoneBack } from './phoneBack.js'
@@ -28,7 +29,8 @@ let backDone = null
 let ticking = false
 let tickTimer = null
 
-/** Action: gives the bar `offer` while the caret is in `element`. */
+/** Action: gives the bar `offer` while the caret is in `element`. It stands before
+ *  an action that puts the caret there. */
 export function writingTools(element, offer) {
     editors.set(element, offer)
     return {
@@ -117,6 +119,25 @@ export function opensWithCaret(pageId) {
     if (pageId !== madePageId) return false
     madePageId = null
     return true
+}
+
+/** Puts the caret at the end of a ProseMirror `editor` as its page opens, so
+ *  that a click made meanwhile counts. ProseMirror looks at the caret again 20 ms
+ *  after it got the focus, and puts back the one it knows, over that of a click
+ *  it has not heard of yet. The focus given here sets the caret itself, so it
+ *  needs no second look. prosemirror-view 1.42.9 looks only when it has to, and
+ *  `skipSecondLook` can go with it. */
+export function openAtEnd({ view }) {
+    const skipSecondLook = () => {
+        view.focused = true
+        view.dom.classList.add('ProseMirror-focused')
+    }
+    view.dispatch(view.state.tr.setSelection(Selection.atEnd(view.state.doc)))
+    view.dom.addEventListener('focus', skipSecondLook, true)
+    // At once: `editor.commands.focus` waits for the next frame, and would put
+    // the caret back over a click made before it.
+    view.focus()
+    view.dom.removeEventListener('focus', skipSecondLook, true)
 }
 
 // ---- the caret of a page that is loaded again in place

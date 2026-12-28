@@ -8,7 +8,7 @@ import { Fragment, Node, Slice } from '@tiptap/pm/model'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import fetchPlus from '../../helpers/fetchPlus.js'
 import { saveSoon } from '../../helpers/pageLeaving.js'
-import { opensWithCaret, writingTools } from '../../helpers/phoneWriting.js'
+import { openAtEnd, opensWithCaret, writingTools } from '../../helpers/phoneWriting.js'
 import {
     countTaskItems,
     createEmptyTaskListDocument,
@@ -511,7 +511,6 @@ function mountEditor(element) {
         extensions,
         content: pageContent,
         editable: !viewOnly && pageContentOverride === undefined,
-        autofocus: !viewOnly && opensWithCaret(pageId) ? 'end' : false,
         onUpdate({ editor: editor_updated }) {
             const pageContentNow = editor_updated.getJSON()
             // Opening a list tells of an update too, with nothing changed.
@@ -577,6 +576,8 @@ function mountEditor(element) {
         },
     })
 
+    if (!viewOnly && opensWithCaret(pageId)) openAtEnd(editor)
+
     return {
         destroy() {
             element.removeEventListener('keydown', handleTaskListKeydown, true)
@@ -638,7 +639,7 @@ function addTask() {
                 </div>
             {/if}
         </div>
-        <div class="task-list-editor" use:mountEditor use:writingTools={phoneTools} spellcheck="false"></div>
+        <div class="task-list-editor" use:writingTools={phoneTools} use:mountEditor spellcheck="false"></div>
     </section>
 {/if}
 

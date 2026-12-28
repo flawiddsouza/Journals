@@ -325,3 +325,29 @@ test('in a narrow window on a computer, writing goes on when the window gets tal
   await page.keyboard.type('!')
   await expect(text(page)).toContainText('First line!')
 })
+
+for (const type of ['FlatPageV2', 'TaskList']) {
+  test(`on a computer, a click made while the page opens puts the caret there, ${type}`, async ({ page }) => {
+    // The browser tells the editor of a new caret some milliseconds after the
+    // click. What the editor set a timer for on getting the focus can run in
+    // between, and does so here.
+    await page.addInitScript(() => {
+      const setTimer = window.setTimeout
+      const timers = []
+      window.addEventListener('focus', ({ target }) => {
+        if (!target.closest?.('.ProseMirror')) return
+        window.setTimeout = (run, delay, ...rest) => (delay === 20 ? timers.push(run) : setTimer(run, delay, ...rest))
+      }, true)
+      window.addEventListener('mouseup', () => {
+        window.setTimeout = setTimer
+        timers.splice(0).forEach((run) => run())
+      }, true)
+    })
+    await start(page, type)
+    await expect(text(page).locator('.ProseMirror')).toBeFocused()
+    await text(page).getByText('First line').click()
+    await page.keyboard.type('Z')
+    await expect(text(page).getByText('Second line', { exact: true })).toBeVisible()
+    await expect(text(page).getByText(/^(?=.*Z)[First lneZ]+$/)).toBeVisible()
+  })
+}

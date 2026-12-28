@@ -1,7 +1,7 @@
 <script>
 import { showConfirm, showPrompt } from '../../helpers/dialogs.js'
 import { tellSaveFailed } from '../../helpers/pageRevisions.js'
-import { opensWithCaret, pickPage, stampTools, writingTools } from '../../helpers/phoneWriting.js'
+import { openAtEnd, opensWithCaret, pickPage, stampTools, writingTools } from '../../helpers/phoneWriting.js'
 export let pageId = null
 export let viewOnly = false
 export let pageContentOverride = undefined
@@ -888,7 +888,7 @@ function pageContainerMounted(element) {
     })
 
     if (!opensWithCaret(pageId)) return
-    editor.commands.focus('end')
+    openAtEnd(editor)
 
     element.scrollTop = element.scrollHeight
 }
@@ -997,8 +997,8 @@ import { canJoin } from '@tiptap/pm/transform'
             class="page-container editing"
             spellcheck="false"
             {style}
-            use:pageContainerMounted
             use:writingTools={phoneTools}
+            use:pageContainerMounted
         >
             <div
                 class="flat-table-controls"
