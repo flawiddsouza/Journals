@@ -2,6 +2,7 @@
 import { showConfirm, showPrompt } from '../../helpers/dialogs.js'
 import { tellSaveFailed } from '../../helpers/pageRevisions.js'
 import { phoneFrame } from '../../helpers/phoneFrame.js'
+import { keepsCaret } from '../../helpers/keptCaret.js'
 import { isInBareLine, keepSelection, opensWithCaret, pickPage, stampTools, writingTools } from '../../helpers/phoneWriting.js'
 export let pageId = null
 export let viewOnly = false
@@ -28,8 +29,9 @@ function fetchPage(pageId) {
         fetchPlus.get(`/pages/content/${pageId}`).then((response) => {
             pageContent = response.content
             loaded = true
-            if (!viewOnly && opensWithCaret(pageId)) {
+            if (!viewOnly) {
                 tick().then(() => {
+                    if (!pageContainer || !opensWithCaret(pageId, pageContainer)) return
                     pageContainer.focus()
                     document.execCommand('selectAll', false, null)
                     try {
@@ -428,6 +430,7 @@ import InsertFileModal from '../Modals/InsertFileModal.svelte'
             on:input={onInput}
             bind:this={pageContainer}
             use:writingTools={phoneTools}
+            use:keepsCaret
             on:paste={handlePaste}
             {style}
         ></div>

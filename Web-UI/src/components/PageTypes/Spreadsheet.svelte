@@ -79,7 +79,12 @@ onMount(() => {
     })
     resizeObserver.observe(pageContainer.parentElement)
 
-    return () => resizeObserver.disconnect()
+    return () => {
+        resizeObserver.disconnect()
+        // It listens to the window's keys for good, and would save its old copy
+        // over the one that is loaded in its place.
+        spreadsheet.sheet.focusing = false
+    }
 })
 </script>
 

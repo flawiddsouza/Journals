@@ -8,6 +8,7 @@ import { Fragment, Node, Slice } from '@tiptap/pm/model'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import fetchPlus from '../../helpers/fetchPlus.js'
 import { saveSoon } from '../../helpers/pageLeaving.js'
+import { editorCaret, keepsCaret } from '../../helpers/keptCaret.js'
 import { openAtEnd, opensWithCaret, writingTools } from '../../helpers/phoneWriting.js'
 import {
     countTaskItems,
@@ -47,6 +48,7 @@ const extensions = [
 ]
 
 let editor
+const caretKeeper = editorCaret(() => editor, { hasRecords: true })
 let loaded = false
 let loadError = false
 let pageContent = createEmptyTaskListDocument()
@@ -576,7 +578,7 @@ function mountEditor(element) {
         },
     })
 
-    if (!viewOnly && opensWithCaret(pageId)) openAtEnd(editor)
+    if (!viewOnly && opensWithCaret(pageId, element)) openAtEnd(editor)
 
     return {
         destroy() {
@@ -639,7 +641,7 @@ function addTask() {
                 </div>
             {/if}
         </div>
-        <div class="task-list-editor" use:writingTools={phoneTools} use:mountEditor spellcheck="false"></div>
+        <div class="task-list-editor" use:writingTools={phoneTools} use:mountEditor use:keepsCaret={caretKeeper} spellcheck="false"></div>
     </section>
 {/if}
 

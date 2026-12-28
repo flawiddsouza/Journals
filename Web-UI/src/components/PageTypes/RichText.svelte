@@ -1,6 +1,7 @@
 <script>
 import { saveComing, tellSaveFailed } from '../../helpers/pageRevisions.js'
 import { phoneFrame } from '../../helpers/phoneFrame.js'
+import { guardSelection, keepsCaret } from '../../helpers/keptCaret.js'
 import { opensWithCaret } from '../../helpers/phoneWriting.js'
 export let pageId = null
 export let viewOnly = false
@@ -90,6 +91,8 @@ let editor
 // The editor tells of a change only after a pause of 0.4 seconds.
 let isChangeUntold = false
 let isClosed = false
+let caretKeeper = null
+let endGuard = null
 
 async function takeContent() {
     isChangeUntold = false
@@ -114,6 +117,10 @@ async function uploadByFile(file) {
 
 function pageContainerMounted(element) {
     pageContainer = element
+    // Asked now: the page can be back at its place before the editor is ready.
+    const isOpening = opensWithCaret(pageId, element)
+    // The page's name can be written in meanwhile.
+    endGuard = guardSelection()
 
     editor = new EditorJS({
         holder: pageContainer,
@@ -206,12 +213,16 @@ function pageContainerMounted(element) {
         },
         minHeight: '100%',
         onReady() {
-            new Undo({ editor })
+            endGuard()
+            const undo = new Undo({ editor })
+            // Without it the first Undo empties the page.
+            editor.save().then(({ blocks }) => blocks.length && undo.initialize(blocks))
             new DragDrop(editor)
             pageContainer.addEventListener('keydown', handlePageLinkKeydown, true)
             loaded = true
             editor.on('block changed', () => (isChangeUntold = true))
-            if (!opensWithCaret(pageId)) return
+            if (!isClosed) caretKeeper = keepsCaret(pageContainer)
+            if (!isOpening) return
             editor.focus(true)
             // Only a page just made gets here on a phone, and it shows from its title.
             if ($phoneFrame) return
@@ -249,6 +260,8 @@ async function closeEditor() {
 
 onDestroy(() => {
     isClosed = true
+    endGuard?.()
+    caretKeeper?.destroy()
     closeEditor().finally(saveComing(pageId))
 })
 onDestroy(

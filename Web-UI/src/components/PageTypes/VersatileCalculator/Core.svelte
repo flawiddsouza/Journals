@@ -1,5 +1,7 @@
 <script>
-import { tick, createEventDispatcher } from 'svelte'
+import { tick, createEventDispatcher, onDestroy } from 'svelte'
+import { keepsCaret, textCaret } from '../../../helpers/keptCaret.js'
+import { holdOutsideChanges } from '../../../helpers/outsideChanges.js'
 import { parseLine, computeTotals } from './parser.js'
 
 export let sections = []
@@ -137,6 +139,18 @@ function deleteSection(si) {
     closeConfirm()
 }
 
+const keepsCaretInLine = (element) => keepsCaret(element, textCaret(element, { hasRecords: true }))
+
+// The page is not loaded again under the question, see helpers/dialogs.js.
+let release = null
+$: if (confirmOpen) {
+    release ??= holdOutsideChanges()
+} else {
+    release?.()
+    release = null
+}
+onDestroy(() => release?.())
+
 function requestDelete(e, si) {
     const hasContent = sections[si].lines.some((l) => l.trim() !== '')
     if (!hasContent) {
@@ -180,7 +194,7 @@ function onDocKeydown(e) {
 <svelte:document on:click={onDocClick} on:keydown={onDocKeydown} />
 
 <div bind:this={rootEl} class="vcalc" {style}>
-    <div class="vcalc-sections">
+    <div class="vcalc-sections" use:keepsCaretInLine>
         {#each sections as sec, si (si)}
             {@const t = computeTotals(sec.lines)}
             <div class="vcalc-section" data-sec={si}>

@@ -230,7 +230,7 @@ function fetchPage(pageIdRequested) {
                 if (requestId !== fetchRequestId) return
                 fitTable()
                 // The widths are drawn by then.
-                tick().then(() => requestId === fetchRequestId && focusLastEditableCell())
+                tick().then(() => requestId === fetchRequestId && focusLastEditableCell(isBack))
             })
         }, 0)
 
@@ -467,7 +467,8 @@ function goToPage(n) {
     }
 }
 
-function focusLastEditableCell() {
+/** `isBack` for a table on its way back to where it was: nobody opens it. */
+function focusLastEditableCell(isBack = false) {
     if (!editableTable) return
     // Touch users should arrive at the latest rows without opening the keyboard
     // or jumping sideways to the last editable column.
@@ -493,6 +494,7 @@ function focusLastEditableCell() {
         }
         return
     }
+    if (isBack) return
     let lastEditableTD = editableTable.querySelectorAll(
         'tbody > tr:last-child > td > div[contenteditable]:empty',
     )
@@ -613,6 +615,21 @@ async function restoreTableFocus(focus) {
         // Keep shortcuts in the table when a filter hides the changed row.
         editableTable?.focus({ preventScroll: true })
     }
+}
+
+// Which cell is written in, and where in it, for a table that is loaded again.
+function noteCell() {
+    const { row, columnName } = captureTableFocus()
+    const node = cellEditors.get(row)?.get(columnName)?.node
+    return node && { items, index: items.indexOf(row), columnName, caret: textCaret(node).note() }
+}
+
+async function returnToCell({ items: itemsBefore, index, columnName, caret }) {
+    const row = items[rowIn(itemsBefore, items, index)]
+    // On another page of rows by now, or gone.
+    if (!visibleItems.includes(row)) await restoreTableFocus({ row, columnName, selection: null })
+    const node = cellEditors.get(row)?.get(columnName)?.node
+    return node ? textCaret(node).open(caret) : false
 }
 
 function refreshTableStructure() {
@@ -783,10 +800,7 @@ function nameOfRow(row) {
 async function askToDeleteRow(row, questionWithoutName) {
     const name = nameOfRow(row)
     const question = name ? `Delete the row "${name}"?` : questionWithoutName
-    // Loading the page again would take away the row the question is about.
-    const release = holdOutsideChanges()
     const isAgreed = await showConfirm(question, { confirmLabel: 'Delete', danger: true })
-    release()
     const index = items.indexOf(row)
     if (isAgreed && index >= 0) deleteRow(index)
 }
@@ -1912,10 +1926,12 @@ function applyButtonRows(rowsFromScript) {
 // ── On a phone ───────────────────────────────────────────────────────────
 import { afterUpdate, onMount } from 'svelte'
 import { keepTopLine } from '../../helpers/keepTopLine.js'
-import { holdOutsideChanges, isReturning } from '../../helpers/outsideChanges.js'
+import { isReturning } from '../../helpers/outsideChanges.js'
 import { pageNote, phoneFrame } from '../../helpers/phoneFrame.js'
 import { columnWidths, wantedWidth } from '../../helpers/phoneTable.js'
+import { keepsCaret, textCaret } from '../../helpers/keptCaret.js'
 import { isInBareLine, keepSelection, writingTools } from '../../helpers/phoneWriting.js'
+import { rowIn } from '../../helpers/textPlace.js'
 import Icon from '../phone/Icon.svelte'
 import PhoneSheet from '../phone/PhoneSheet.svelte'
 
@@ -2333,6 +2349,7 @@ async function deleteTableButton(button) {
             on:click={tapBelowText}
             on:load|capture={fitSameRows}
             use:writingTools={cellTools}
+            use:keepsCaret={loaded ? { note: noteCell, open: returnToCell } : null}
             tabindex="-1"
             class="editable-table {(note && note.trim()) || showButtonsRow ? 'has-content-below' : ''}"
             bind:this={editableTable}

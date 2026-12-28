@@ -27,7 +27,7 @@ import defaultKeydownHandlerForContentEditableArea from '../helpers/defaultKeydo
 import { isReturning, keepScrollPlace, returnToPlaces, scrollPlaces, watchForOutsideChanges } from '../helpers/outsideChanges.js'
 import { whenPageLoaded } from '../helpers/pageRevisions.js'
 import { phoneFrame } from '../helpers/phoneFrame.js'
-import { noteCaret, returnCaret } from '../helpers/phoneWriting.js'
+import { dropCaret, noteCaret, returnCaret } from '../helpers/keptCaret.js'
 
 export let notebooks = []
 export let activePage = null
@@ -71,17 +71,21 @@ function watchPage(pageId) {
     if (pageId === watchedPageId) return
     stopWatching?.()
     stopWatching = null
+    dropCaret(entriesElement)
     watchedPageId = pageId
     if (pageId === null || pageId === undefined) return
     stopWatching = watchForOutsideChanges(pageId, () => {
-        const caret = $phoneFrame && noteCaret(entriesElement)
-        const kept = keepScrollPlace(pageElement, entriesElement, whenPageLoaded(pageId))
-        if (caret) kept.then(() => pageElement?.isConnected && returnCaret(entriesElement, caret))
+        const caret = noteCaret(entriesElement)
+        const shown = keepScrollPlace(pageElement, entriesElement, whenPageLoaded(pageId))
         contentKey++
+        if (caret) returnCaret(entriesElement, caret, shown)
     })
 }
 
-onDestroy(() => stopWatching?.())
+onDestroy(() => {
+    stopWatching?.()
+    dropCaret(entriesElement)
+})
 
 // On a phone a page comes back where it was left, as only one shows at a time.
 // The page inside a page group or Favorites does this itself.

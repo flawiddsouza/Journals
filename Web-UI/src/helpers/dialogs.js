@@ -8,9 +8,13 @@
 //   const name = await showPrompt('Page name:', current)   // null when cancelled
 //
 // One dialog shows at a time. A second request waits its turn.
+//
+// A page is not loaded again under a question. Its answer would go into a copy
+// that is no longer on screen.
 
 import { get, writable } from 'svelte/store'
 import DialogHost from '../components/DialogHost.svelte'
+import { holdOutsideChanges } from './outsideChanges.js'
 import { phoneFrame } from './phoneFrame.js'
 
 export const dialogQueue = writable([])
@@ -28,8 +32,14 @@ function open(dialog) {
     // that runs once per table cell say, is shown once.
     const waiting = dialog.kind === 'alert' && get(dialogQueue).find((item) => item.kind === 'alert' && item.message === dialog.message)
     if (waiting) return waiting.answered
+    const release = dialog.kind === 'alert' ? () => {} : holdOutsideChanges()
     let resolve
-    const answered = new Promise((resolvePromise) => (resolve = resolvePromise))
+    const answered = new Promise((resolvePromise) => {
+        resolve = (answer) => {
+            release()
+            resolvePromise(answer)
+        }
+    })
     dialogQueue.update((queue) => [...queue, { ...dialog, resolve, answered }])
     return answered
 }

@@ -1,6 +1,7 @@
 <script>
 import { showConfirm, showPrompt } from '../../helpers/dialogs.js'
 import { tellSaveFailed } from '../../helpers/pageRevisions.js'
+import { editorCaret, keepsCaret } from '../../helpers/keptCaret.js'
 import { openAtEnd, opensWithCaret, pickPage, stampTools, writingTools } from '../../helpers/phoneWriting.js'
 export let pageId = null
 export let viewOnly = false
@@ -257,6 +258,7 @@ function insertPageLink(page) {
 }
 
 let editor
+const caretKeeper = editorCaret(() => editor)
 let tableControls
 let tableControlsExpanded = false
 $: editorDom = editor?.view.dom
@@ -887,7 +889,7 @@ function pageContainerMounted(element) {
         },
     })
 
-    if (!opensWithCaret(pageId)) return
+    if (!opensWithCaret(pageId, element)) return
     openAtEnd(editor)
 
     element.scrollTop = element.scrollHeight
@@ -999,6 +1001,7 @@ import { canJoin } from '@tiptap/pm/transform'
             {style}
             use:writingTools={phoneTools}
             use:pageContainerMounted
+            use:keepsCaret={caretKeeper}
         >
             <div
                 class="flat-table-controls"

@@ -4,15 +4,14 @@
 import { Selection } from '@tiptap/pm/state'
 import { format } from 'date-fns'
 import { get, writable } from 'svelte/store'
+import { isReturning } from './outsideChanges.js'
 import { onPhoneBack } from './phoneBack.js'
 import { phoneFrame } from './phoneFrame.js'
 
 /** `{ hint, tools, more }` while a page is written in, else null. `hint` is a word
  *  for what is written in, such as "Card". A tool is `{ label, run }` with an
  *  `icon` or the `word` it shows. `more` are the tools behind the plus button. A
- *  table's cell has `{ cell }` instead, for CellBar. A page whose fields open for
- *  writing has `noteField(field)` and `openField(noted)`, for when it is loaded
- *  again in place. */
+ *  table's cell has `{ cell }` instead, for CellBar. */
 export const writing = writable(null)
 
 const FIELD = '[contenteditable]:not([contenteditable="false"]), textarea, input:not([type="checkbox"])'
@@ -44,8 +43,6 @@ export function writingTools(element, offer) {
         },
     }
 }
-
-const offerAround = (element) => [...editors].find(([text]) => text.contains(element))?.[1]
 
 function offerFor(element) {
     if (!element?.matches?.(FIELD)) element = element?.closest?.('[contenteditable]:not([contenteditable="false"])')
@@ -112,27 +109,29 @@ let madePageId = null
 /** The page just made on the phone, which opens ready to be written in. */
 export const writeFirstIn = (pageId) => (madePageId = pageId)
 
-/** Whether an editor takes the focus when its page opens. A phone would cover
- *  half of a page opened for reading with its keyboard. */
-export function opensWithCaret(pageId) {
+/** Whether an editor takes the focus when its page opens in `element`. A phone
+ *  would cover half of a page opened for reading with its keyboard. A page that is
+ *  loaded again in place is not being opened: `returnCaret` knows who writes. */
+export function opensWithCaret(pageId, element) {
+    if (isReturning(element.closest('.journal-page-entries'))) return false
     if (!get(phoneFrame)) return true
     if (pageId !== madePageId) return false
     madePageId = null
     return true
 }
 
-/** Puts the caret at the end of a ProseMirror `editor` as its page opens, so
- *  that a click made meanwhile counts. ProseMirror looks at the caret again 20 ms
- *  after it got the focus, and puts back the one it knows, over that of a click
- *  it has not heard of yet. The focus given here sets the caret itself, so it
- *  needs no second look. prosemirror-view 1.42.9 looks only when it has to, and
+/** Gives a ProseMirror `view` the focus with this `selection`, so that a click
+ *  made meanwhile counts. ProseMirror looks at the caret again 20 ms after it got
+ *  the focus, and puts back the one it knows, over that of a click it has not
+ *  heard of yet. The focus given here sets the caret itself, so it needs no
+ *  second look. prosemirror-view 1.42.9 looks only when it has to, and
  *  `skipSecondLook` can go with it. */
-export function openAtEnd({ view }) {
+export function focusAt(view, selection) {
     const skipSecondLook = () => {
         view.focused = true
         view.dom.classList.add('ProseMirror-focused')
     }
-    view.dispatch(view.state.tr.setSelection(Selection.atEnd(view.state.doc)))
+    view.dispatch(view.state.tr.setSelection(selection))
     view.dom.addEventListener('focus', skipSecondLook, true)
     // At once: `editor.commands.focus` waits for the next frame, and would put
     // the caret back over a click made before it.
@@ -140,33 +139,8 @@ export function openAtEnd({ view }) {
     view.dom.removeEventListener('focus', skipSecondLook, true)
 }
 
-// ---- the caret of a page that is loaded again in place
-
-const childIndex = (node) => Array.prototype.indexOf.call(node.parentNode.childNodes, node)
-
-/** Where the caret is under `content`, or null when nobody writes there. */
-export function noteCaret(content) {
-    const noteField = field && content?.contains(field) && offerAround(field)?.noteField
-    if (noteField) return { noted: noteField(field) }
-    const { focusNode, focusOffset } = window.getSelection()
-    if (!get(writing) || !field || !content?.contains(field) || !field.contains(focusNode)) return null
-    const path = []
-    for (let node = focusNode; node !== content; node = node.parentNode) path.unshift(childIndex(node))
-    return { path, offset: focusOffset }
-}
-
-export function returnCaret(content, { noted, path, offset }) {
-    // Something else was opened or tapped meanwhile.
-    if (document.activeElement !== document.body) return
-    if (noted) return [...editors].find(([text]) => content.contains(text))?.[1]?.openField?.(noted)
-    let node = content
-    for (const index of path) node = node.childNodes[Math.min(index, node.childNodes.length - 1)] ?? node
-    const element = node.nodeType === 1 ? node : node.parentElement
-    const text = element?.closest('[contenteditable]:not([contenteditable="false"])')
-    if (!text) return
-    text.focus({ preventScroll: true })
-    window.getSelection().collapse(node, Math.min(offset, node.nodeType === 1 ? node.childNodes.length : node.length))
-}
+/** Puts the caret at the end of a ProseMirror `editor` as its page opens. */
+export const openAtEnd = ({ view }) => focusAt(view, Selection.atEnd(view.state.doc))
 
 // ---- what the tools share
 

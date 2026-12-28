@@ -12,10 +12,11 @@ import { onDestroy, tick } from 'svelte'
 import { flip } from 'svelte/animate'
 import { saveSoon } from '../../helpers/pageLeaving.js'
 import { isTouchPrimary } from '../../actions/touchGuard.js'
-import { holdOutsideChanges } from '../../helpers/outsideChanges.js'
 import { phoneFrame } from '../../helpers/phoneFrame.js'
+import { keepsCaret } from '../../helpers/keptCaret.js'
 import { writingTools } from '../../helpers/phoneWriting.js'
 import { shortName } from '../../helpers/string.js'
+import { selectionIn } from '../../helpers/textPlace.js'
 
 let pageContent = null
 let loaded = false
@@ -283,32 +284,24 @@ function noteField(field) {
     return {
         cardId: field.dataset.cardId,
         isDescription: field.matches('textarea'),
-        selection: value && [selectionStart, selectionEnd],
+        value,
+        selection: [selectionStart, selectionEnd],
+        titleBefore: titlesBefore[field.dataset.cardId],
     }
 }
 
 /** Opens the field again on the board loaded in place of the one it was on. */
-async function openField({ cardId, isDescription, selection }) {
+async function openField({ cardId, isDescription, value, selection, titleBefore }) {
     const board = boards.find(({ cards }) => cards.some(({ id }) => id === cardId))
-    if (!board) return
+    if (!board) return false
     if (isDescription) handleEditCardDescription(board.id, cardId)
     else handleEditCard(board.id, cardId)
     await tick()
     const field = document.activeElement
-    if (selection) field.setSelectionRange?.(...selection)
     // An emptied title is back with its name, for the next letter to replace.
-    else field.select?.()
-}
-
-/** Asks with `dialog`. The page is not loaded again until it is answered: the
- *  answer would go into the old copy, and that would be saved over the new one. */
-async function ask(dialog, ...about) {
-    const release = holdOutsideChanges()
-    try {
-        return await dialog(...about)
-    } finally {
-        release()
-    }
+    if (!value && !isDescription && field.value === titleBefore) field.select()
+    else field.setSelectionRange(...selectionIn(value, field.value, ...selection))
+    return true
 }
 
 async function handleDeleteCard(boardId, cardId) {
@@ -320,7 +313,7 @@ async function handleDeleteCard(boardId, cardId) {
             $phoneFrame && name
                 ? `Delete the card "${name}"?`
                 : 'Are you sure you want to delete this card?'
-        if (await ask(showConfirm, question, { confirmLabel: 'Delete', danger: true })) {
+        if (await showConfirm(question, { confirmLabel: 'Delete', danger: true })) {
             board.cards = board.cards.filter((c) => c.id !== cardId)
             delete editState.cards[cardId]
             boards = boards // trigger svelte reactivity
@@ -332,7 +325,7 @@ async function handleDeleteCard(boardId, cardId) {
 }
 
 async function handleAddBoard() {
-    const boardTitle = await ask(showPrompt, 'Enter board title:')
+    const boardTitle = await showPrompt('Enter board title:')
     if (boardTitle && boardTitle.trim()) {
         const now = new Date().toISOString()
         boards.push({
@@ -350,7 +343,7 @@ async function handleAddBoard() {
 async function handleEditBoard(boardId) {
     const board = boards.find((b) => b.id === boardId)
     if (board) {
-        const boardTitle = await ask(showPrompt, 'Edit board title:', board.title)
+        const boardTitle = await showPrompt('Edit board title:', board.title)
         if (boardTitle && boardTitle.trim()) {
             board.title = boardTitle
             // Update the updatedAt timestamp
@@ -365,8 +358,7 @@ async function handleDeleteBoard(boardId) {
     const board = boards.find((b) => b.id === boardId)
     if (board) {
         if (
-            await ask(
-                showConfirm,
+            await showConfirm(
                 `Are you sure you want to delete the "${board.title}" board and all its cards?`,
                 { confirmLabel: 'Delete', danger: true },
             )
@@ -446,7 +438,8 @@ function endKeyboardDrag() {
     class="kanban-container"
     class:view-only={viewOnly}
     {style}
-    use:writingTools={{ hint: 'Card', tools: [], noteField, openField }}
+    use:writingTools={{ hint: 'Card', tools: [] }}
+    use:keepsCaret={loaded ? { note: noteField, open: openField } : null}
     on:click|capture={endKeyboardDrag}
 >
     {#if loaded}
