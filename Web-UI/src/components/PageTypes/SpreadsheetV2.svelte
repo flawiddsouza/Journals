@@ -1,6 +1,7 @@
 <script>
 import { onDestroy, onMount } from 'svelte'
 import fetchPlus from '../../helpers/fetchPlus.js'
+import { holdOutsideChanges } from '../../helpers/outsideChanges.js'
 import { onLeaving, saveSoon } from '../../helpers/pageLeaving.js'
 import { saveComing, tellSaveFailed } from '../../helpers/pageRevisions.js'
 import {
@@ -275,6 +276,14 @@ onDestroy(
     }),
 )
 
+// Loading the page again would take what is typed in an open cell with it.
+let release = null
+function holdWhileCellIsEdited() {
+    if (workbook.isCellEditing()) return (release ??= holdOutsideChanges())
+    release?.()
+    release = null
+}
+
 function scheduleSave() {
     if (
         viewOnly ||
@@ -369,7 +378,10 @@ async function startEditor() {
             ;({ content: lastQueuedContent, cells: lastQueuedCells } = getSnapshot())
             commandListener = univerAPI.addEvent(
                 univerAPI.Event.CommandExecuted,
-                scheduleSave,
+                () => {
+                    holdWhileCellIsEdited()
+                    scheduleSave()
+                },
             )
             viewStateListeners = [
                 univerAPI.addEvent(
@@ -446,6 +458,7 @@ onMount(startEditor)
 
 onDestroy(async () => {
     destroyed = true
+    release?.()
     commandListener?.dispose()
     viewStateListeners.forEach((listener) => listener.dispose())
     scrollRepaintListener?.dispose()
