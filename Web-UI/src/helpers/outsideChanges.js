@@ -9,6 +9,7 @@
 // the old revision, and the API refuses it with the usual notice.
 
 import fetchPlus from './fetchPlus.js'
+import { holdLine, topLineOf } from './keepTopLine.js'
 import { changedElsewhere } from './pageRevisions.js'
 
 // How often an open page asks, while the tab is in view. A tab coming back into
@@ -138,10 +139,19 @@ const follow = (root, path) => path.reduce((node, index) => node && node.childre
 
 /** Where `page` and everything in it, the page type's own scrollers included,
  *  is scrolled to. */
-export const scrollPlaces = (page) =>
-    [page, ...page.querySelectorAll('*')]
-        .filter((element) => element.scrollTop > 0 || element.scrollLeft > 0)
-        .map((element) => ({ path: pathFrom(page, element), top: element.scrollTop, left: element.scrollLeft }))
+export const scrollPlaces = (page) => ({
+    // The page and its content also when they stand at their start, as a table
+    // drawn again goes to its last rows.
+    scrolled: [page, ...page.querySelectorAll('*')]
+        .filter((element) => element === page || element.parentElement === page || element.scrollTop > 0 || element.scrollLeft > 0)
+        .map((element) => ({ path: pathFrom(page, element), top: element.scrollTop, left: element.scrollLeft })),
+    line: topLineOf(page),
+})
+
+// The way back that each content is on, until it is there.
+const returns = new WeakMap()
+// How long the content stays hidden for a load that has not answered.
+const HIDE_MS = 5_000
 
 /**
  * Call just before the content inside `content` is replaced by the same page
@@ -150,35 +160,58 @@ export const scrollPlaces = (page) =>
  */
 export function keepScrollPlace(page, content, loaded) {
     if (!page || !content) return Promise.resolve()
-    return returnToPlaces(page, content, scrollPlaces(page), loaded)
+    // On its way back it is not where it was left yet.
+    return returnToPlaces(page, content, returns.get(content)?.places ?? scrollPlaces(page), loaded)
 }
 
 /**
  * Scrolls `page` to `places` once `loaded` resolves and its content is laid
- * out. Until then the content stays hidden, so it never shows at the top first
- * and then jumps.
+ * out, however long that takes. The content is hidden until then, so it never
+ * shows at the top first and then jumps, but after HIDE_MS without an answer
+ * its "Loading..." shows. A page whose load failed, where `loaded` resolves to
+ * false, shows too, and stays on its way back for the next load.
  */
 export function returnToPlaces(page, content, places, loaded) {
-    // isReturning reads this.
-    content.style.visibility = 'hidden'
+    const own = { places }
+    returns.set(content, own)
+    const isOwn = () => returns.get(content) === own
+    const setVisibility = (visibility) => {
+        if (isOwn()) content.style.visibility = visibility
+    }
+    setVisibility('hidden')
+    const showLoading = setTimeout(setVisibility, HIDE_MS, '')
+    const fieldBefore = document.activeElement
+    let topMeanwhile = 0
+    let hasFailed = false
 
     const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
-    // A load that never answers must not leave the page hidden.
-    const giveUp = new Promise((resolve) => setTimeout(resolve, 5_000))
-    return Promise.race([loaded, giveUp])
-        .then(() => new Promise((resolve) => setTimeout(resolve)))
+    return loaded
+        .then((hasLoaded) => {
+            clearTimeout(showLoading)
+            hasFailed = hasLoaded === false
+            setVisibility('hidden')
+            topMeanwhile = page.scrollTop
+            return new Promise((resolve) => setTimeout(resolve))
+        })
         .then(frame)
         .then(frame)
         .then(() => {
-            places.forEach(({ path, top, left }) => {
+            if (!isOwn() || !page.isConnected) return
+            if (hasFailed) return setVisibility('')
+            places.scrolled.forEach(({ path, top, left }) => {
                 const element = follow(page, path)
                 if (!element) return
                 element.scrollTop = top
                 element.scrollLeft = left
             })
-            content.style.visibility = ''
+            // The title can be written in while the rest loads, and stays in view.
+            const field = document.activeElement
+            if (field !== fieldBefore && page.contains(field)) page.scrollTop = topMeanwhile
+            else if (places.line) holdLine(page, places.line)
+            setVisibility('')
+            returns.delete(content)
         })
 }
 
 /** Whether `content` is still on its way back to its places. */
-export const isReturning = (content) => content.style.visibility === 'hidden'
+export const isReturning = (content) => returns.has(content)

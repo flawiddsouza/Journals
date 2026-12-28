@@ -104,12 +104,12 @@ export function withPageRevision(method, url, data, send) {
         const settled = () => {}
         const load = {}
         newestLoads.set(pageId, load)
-        const answered = () => {
+        const answered = (hasLoaded) => {
             touch(pageId)
             if (newestLoads.get(pageId) !== load) return
             const waiters = loadWaiters.get(pageId) || []
             loadWaiters.delete(pageId)
-            waiters.forEach((resolve) => resolve())
+            waiters.forEach((resolve) => resolve(hasLoaded))
         }
         return Promise.all(comings.get(pageId) || [])
             .then(() => saves.get(pageId))
@@ -121,11 +121,11 @@ export function withPageRevision(method, url, data, send) {
                         revisions.set(pageId, response.revision)
                         if (conflicted.delete(pageId) && !conflicted.size) clearBanner()
                     }
-                    answered()
+                    answered(true)
                     return response
                 },
                 (failure) => {
-                    answered()
+                    answered(false)
                     return Promise.reject(failure)
                 },
             )
@@ -176,7 +176,8 @@ export async function changedElsewhere(pageId, fetchRevision) {
     return Boolean(response && response.revision) && response.revision !== known
 }
 
-/** Resolves once the newest load of the page has answered, either way. */
+/** Resolves once the newest load of the page has answered, to whether it went
+ *  well. */
 export function whenPageLoaded(pageId) {
     const id = String(pageId)
     return new Promise((resolve) => {

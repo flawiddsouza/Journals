@@ -666,6 +666,26 @@ test.describe('phone, what a person does next', () => {
     })
   }
 
+  test('a Task List scrolled while the phone is turned stays there when it is turned back', async ({ page }) => {
+    const api = await serveNotebook(page, { open: 101 })
+    const items = Array.from({ length: 90 }, (_, i) => ({ type: 'taskItem', attrs: { checked: false }, content: [{ type: 'paragraph', content: [{ type: 'text', text: `Line ${i + 1} ${'and more words '.repeat((i % 3) * 5)}` }] }] }))
+    Object.assign(api.pages.find(({ id }) => id === 101), { type: 'TaskList', content: JSON.stringify({ type: 'doc', content: [{ type: 'taskList', content: items }] }) })
+    await page.goto('/')
+    await expect(page.getByText(/^Line 40 /)).toBeAttached()
+    await page.setViewportSize({ width: 844, height: 390 })
+    await expect(page.locator('.journal-left-sidebar')).toBeVisible()
+    // Down only: the list is wider than what shows of it here.
+    await page.getByText(/^Line 40 /).evaluate((element) => {
+      const list = element.closest('.task-list-editor')
+      list.scrollTop += element.getBoundingClientRect().top - list.getBoundingClientRect().top
+    })
+    await page.waitForTimeout(300)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(bar(page)).toBeVisible()
+    const below = () => page.getByText(/^Line 40 /).evaluate((element) => Math.abs(element.getBoundingClientRect().top - element.closest('main').getBoundingClientRect().top))
+    await expect.poll(below).toBeLessThan(25)
+  })
+
   test('a board stays where it was scrolled to when the phone is turned', async ({ page }) => {
     const api = await serveNotebook(page, { open: 101 })
     const cards = Array.from({ length: 40 }, (_, i) => ({ id: `card-${i}`, title: `Card ${i}`, description: '', createdAt: '2026-01-01T10:00:00.000Z' }))
@@ -1003,6 +1023,213 @@ test.describe('phone, on a slow connection while the person goes on', () => {
     await expect(tab('October')).toHaveCount(1)
     await page.goBack()
     await expect(page.getByText('About Spring')).toBeVisible()
+  })
+
+  const LONG = Array.from({ length: 90 }, (_, i) => `Line ${i + 1} ${'and more words '.repeat((i % 3) * 5)}`)
+  const long = {
+    FlatPage: (extra = '') => LONG.map((line, i) => `<div>${line}</div>${i === 20 ? extra : ''}`).join(''),
+    Table: () => JSON.stringify({ columns: ['item', 'note'].map((name) => ({ name, label: name })), items: LONG.map((item) => ({ item })), totals: {}, widths: {} }),
+  }
+  const top = (page) => page.locator('main.journal-page').evaluate((main) => main.scrollTop)
+  // Where a line stands on the screen.
+  const lineY = (page) => page.getByText(/^Line 30 /).evaluate((element) => element.getBoundingClientRect().top)
+  const open = async (page, name) => {
+    await openList(page)
+    await row(page, name).tap()
+    await expect(openName(page)).toHaveText(name)
+  }
+  const drag = async (page, from, to) => {
+    const session = await page.context().newCDPSession(page)
+    const touch = (type, y) => session.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 200, y }] })
+    await touch('touchStart', from)
+    for (let step = 1; step <= 10; step++) {
+      await touch('touchMove', from + ((to - from) * step) / 10)
+      await page.waitForTimeout(30)
+    }
+    await touch('touchEnd')
+  }
+  /** A long page, scrolled by hand and left for another one. */
+  async function leaveLong(page, type) {
+    const api = await serveNotebook(page, { open: 101 })
+    const made = api.pages.find(({ id }) => id === 101)
+    Object.assign(made, { type, content: long[type]() })
+    await page.goto('/')
+    await page.getByText(/^Line 90 /).waitFor()
+    // A font that comes later wraps the lines anew.
+    await page.evaluate(() => document.fonts.ready)
+    await page.waitForTimeout(500)
+    await drag(page, 300, 320)
+    await page.locator('main.journal-page').evaluate((main) => (main.scrollTop = 1500))
+    await page.waitForTimeout(300)
+    const left = await lineY(page)
+    await open(page, 'Bills')
+    /** Whether the page stands where it was left. */
+    const isBack = async () => Math.abs((await lineY(page)) - left) < 3
+    return { api, made, isBack }
+  }
+
+  for (const type of ['Table', 'FlatPage']) {
+    test(`a page that loads for longer than it stays hidden comes back at its place, ${type}`, async ({ page }) => {
+      const { api, isBack } = await leaveLong(page, type)
+      api.delay(/pages\/content\/101/, 6000)
+      await open(page, 'Shopping list')
+      const entries = page.locator('.journal-page-entries')
+      await expect(entries).toHaveCSS('visibility', 'hidden')
+      await expect(entries).toHaveCSS('visibility', 'visible', { timeout: 5500 })
+      await expect(page.getByText(/^Line 90 /)).toHaveCount(0)
+      // Nothing to scroll yet, so this is no place of their own.
+      await drag(page, 500, 300)
+      await page.getByText(/^Line 90 /).waitFor()
+      await expect.poll(isBack).toBe(true)
+      await page.waitForTimeout(400)
+      expect(await isBack()).toBe(true)
+    })
+  }
+
+  test('a table left at its first row comes back there', async ({ page }) => {
+    const { isBack } = await leaveLong(page, 'Table')
+    await open(page, 'Shopping list')
+    await page.getByText(/^Line 90 /).waitFor()
+    await expect.poll(isBack).toBe(true)
+    await page.locator('main.journal-page').evaluate((main) => (main.scrollTop = 0))
+    await page.waitForTimeout(300)
+    await open(page, 'Bills')
+    await open(page, 'Shopping list')
+    await page.getByText(/^Line 90 /).waitFor()
+    await page.waitForTimeout(400)
+    expect(await top(page)).toBe(0)
+  })
+
+  test('a table of many rows comes back on the page of rows it was left on, also when another device saves it', async ({ page }) => {
+    const api = await serveNotebook(page, { open: 101 })
+    const made = api.pages.find(({ id }) => id === 101)
+    const rows = (count) => JSON.stringify({ columns: [{ name: 'item', label: 'item' }], items: Array.from({ length: count }, (_, i) => ({ item: `Row ${i + 1} of many` })), totals: {}, widths: {} })
+    Object.assign(made, { type: 'Table', content: rows(300) })
+    await page.goto('/')
+    // The first time it opens at its last rows.
+    await page.getByText('Row 300 of many').waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    await page.waitForTimeout(500)
+    await page.getByRole('button', { name: 'First page' }).tap()
+    const line = page.getByText('Row 100 of many')
+    await line.evaluate((element) => {
+      const main = element.closest('main')
+      main.scrollTop += element.getBoundingClientRect().top - main.getBoundingClientRect().top - 200
+    })
+    await page.waitForTimeout(300)
+    const y = () => line.evaluate((element) => element.getBoundingClientRect().top)
+    const left = await y()
+    await open(page, 'Bills')
+    await open(page, 'Shopping list')
+    await line.waitFor({ timeout: 5000 })
+    await expect.poll(async () => Math.abs((await y()) - left)).toBeLessThan(3)
+
+    Object.assign(made, { content: rows(301), revision: 'two' })
+    const loadedAgain = page.waitForResponse(/pages\/content\/101/)
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await loadedAgain
+    await page.waitForTimeout(600)
+    await expect.poll(async () => Math.abs((await y()) - left)).toBeLessThan(3)
+
+    // The page of rows it was left on can be gone by then.
+    await page.getByRole('button', { name: 'Last page' }).tap()
+    await page.waitForTimeout(300)
+    await open(page, 'Bills')
+    made.content = rows(120)
+    await open(page, 'Shopping list')
+    await expect(page.getByText('Row 120 of many')).toBeVisible()
+  })
+
+  test('a name typed while its page loads stays in view', async ({ page }) => {
+    const { api } = await leaveLong(page, 'Table')
+    api.delay(/pages\/content\/101/, 1500)
+    await open(page, 'Shopping list')
+    await page.locator('h1.journal-page-title').tap()
+    await page.keyboard.type('My ')
+    await page.getByText(/^Line 90 /).waitFor()
+    await page.waitForTimeout(400)
+    await page.keyboard.type('own ')
+    await expect(page.locator('h1.journal-page-title')).toBeInViewport()
+    expect(await top(page)).toBe(0)
+  })
+
+  test('a page made shorter on another device opens at its end', async ({ page }) => {
+    const { made } = await leaveLong(page, 'FlatPage')
+    made.content = LONG.slice(0, 30).map((line) => `<div>${line}</div>`).join('')
+    await open(page, 'Shopping list')
+    await page.getByText(/^Line 30 /).waitFor()
+    await expect.poll(() => page.locator('main.journal-page').evaluate((main) => main.scrollHeight - main.clientHeight - main.scrollTop)).toBeLessThan(2)
+    expect(await top(page)).toBeGreaterThan(100)
+    await expect(page.locator('.journal-page-entries')).toHaveCSS('visibility', 'visible')
+  })
+
+  test('a page that fails to load shows, and comes back at its place the next time', async ({ page }) => {
+    const { api, isBack } = await leaveLong(page, 'Table')
+    api.fail(/pages\/content\/101/)
+    await open(page, 'Shopping list')
+    await expect(page.locator('.journal-page-entries')).toHaveCSS('visibility', 'visible', { timeout: 2000 })
+    api.work()
+    await open(page, 'Bills')
+    await open(page, 'Shopping list')
+    await page.getByText(/^Line 90 /).waitFor()
+    await expect.poll(isBack).toBe(true)
+  })
+
+  test('a picture that comes late moves neither the line at the top nor a person who scrolls on', async ({ page }) => {
+    const { api, made } = await leaveLong(page, 'FlatPage')
+    // Put there on another device, so this one has yet to fetch it.
+    const picture = (name) => `<div><img src="http://phone-test.invalid/${name}.svg"></div>`
+    let send
+    await page.route('**/*.svg', async (route) => {
+      await new Promise((resolve) => (send = resolve))
+      await route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"/>' })
+    })
+    const line = page.getByText(/^Line 40 /)
+    const y = () => line.evaluate((element) => element.getBoundingClientRect().top)
+    // The browser would hold the line itself here, which it can't in every page type.
+    await page.addStyleTag({ content: '* { overflow-anchor: none !important }' })
+    made.content = long.FlatPage(picture('one'))
+    await open(page, 'Shopping list')
+    await line.waitFor()
+    await page.waitForTimeout(300)
+    const before = await y()
+    send()
+    await expect.poll(() => page.locator('main img').evaluate((image) => image.offsetHeight)).toBe(400)
+    await page.waitForTimeout(200)
+    expect(Math.abs((await y()) - before)).toBeLessThan(3)
+
+    await open(page, 'Bills')
+    made.content = long.FlatPage(picture('two'))
+    await open(page, 'Shopping list')
+    await line.waitFor()
+    await page.waitForTimeout(300)
+    await drag(page, 300, 500)
+    await page.waitForTimeout(400)
+    const own = await top(page)
+    send()
+    await expect.poll(() => page.locator('main img').evaluate((image) => image.offsetHeight)).toBe(400)
+    await page.waitForTimeout(200)
+    expect(await top(page)).toBe(own)
+
+    // A page left while it loaded answers after this one is back.
+    await open(page, 'Long notes')
+    await page.getByText('Line 90', { exact: true }).waitFor()
+    await page.locator('main.journal-page').evaluate((main) => (main.scrollTop = 900))
+    await page.waitForTimeout(300)
+    await open(page, 'Bills')
+    api.delay(/pages\/content\/102/, 2000)
+    await open(page, 'Long notes')
+    made.content = long.FlatPage(picture('three'))
+    const late = page.waitForResponse(/pages\/content\/102/)
+    await open(page, 'Shopping list')
+    await line.waitFor()
+    await late
+    await page.waitForTimeout(300)
+    const back = await y()
+    send()
+    await expect.poll(() => page.locator('main img').evaluate((image) => image.offsetHeight)).toBe(400)
+    await page.waitForTimeout(200)
+    expect(Math.abs((await y()) - back)).toBeLessThan(3)
   })
 
   test('a page left again before it has loaded keeps its place', async ({ page }) => {

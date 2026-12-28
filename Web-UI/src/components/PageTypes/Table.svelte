@@ -1,3 +1,8 @@
+<script context="module">
+// The page of rows that each table was left on, by the id of its page.
+const rowPagesLeft = new Map()
+</script>
+
 <script>
 import { showAlert, showConfirm, showPrompt } from '../../helpers/dialogs.js'
 export let pageId = null
@@ -206,8 +211,11 @@ function fetchPage(pageIdRequested) {
 
         // styles and computed columns are now computed on the fly
 
-        // initialize pagination for fetched data: go to last page immediately
-        currentPage = Math.max(1, Math.ceil((items?.length || 0) / PAGE_SIZE))
+        // initialize pagination for fetched data: go to last page immediately,
+        // or on the way back to the page of rows it was left on
+        const lastPage = Math.max(1, Math.ceil((items?.length || 0) / PAGE_SIZE))
+        const isBack = isReturning(editableTable?.closest('.journal-page-entries'))
+        currentPage = Math.min(lastPage, (isBack && rowPagesLeft.get(pageId)) || lastPage)
 
         if (columns.length === 0) {
             configuration = true
@@ -242,6 +250,7 @@ function flushPageContent() {
     saveTablePageContent(pageIdSaved, JSON.stringify(content)).catch(tellSaveFailed)
 }
 onDestroy(() => {
+    if (loaded && pageContentOverride === undefined) rowPagesLeft.set(pageId, currentPage)
     loaded = false
     fetchRequestId++
     historyFocusRequest++
@@ -2021,6 +2030,8 @@ function followScroller(table) {
     scroller = table ? getScrollContainer(table) : null
     if (!scroller) {
         shade = null
+        // Turned to the computer layout, where nothing below hears it scroll.
+        isAtEnd = false
         return
     }
     const element = scroller

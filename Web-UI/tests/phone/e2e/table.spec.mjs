@@ -57,13 +57,13 @@ async function rowMenu(page, name) {
 }
 
 // Slow enough to have no swing at the end, which the test browser loses.
-async function swipe(page, across) {
+async function swipe(page, across, down = 0) {
   const session = await page.context().newCDPSession(page)
-  const from = across < 0 ? 320 : 40
-  const touch = (type, x) => session.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 400 }] })
-  await touch('touchStart', from)
+  const from = down ? { x: 500, y: 130 } : { x: across < 0 ? 320 : 40, y: 400 }
+  const touch = (type, x, y) => session.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })
+  await touch('touchStart', from.x, from.y)
   for (let step = 1; step <= 10; step++) {
-    await touch('touchMove', from + (across * step) / 10)
+    await touch('touchMove', from.x + (across * step) / 10, from.y + (down * step) / 10)
     await page.waitForTimeout(40)
   }
   await touch('touchEnd')
@@ -315,6 +315,33 @@ test.describe('a table on a phone', () => {
       await page.waitForTimeout(300)
       expect(await topRow()).toBe(before)
     }
+  })
+
+  test('a late font keeps a table at its last rows, but not one scrolled while the phone was turned', async ({ page }) => {
+    await start(page, WIDE)
+    const last = rows(page).last()
+    // As when the search is opened, which shows letters the page didn't have.
+    const lateFont = async () => {
+      await page.evaluate(() => document.fonts.dispatchEvent(new Event('loadingdone')))
+      await page.waitForTimeout(300)
+    }
+    await expect(last).toBeInViewport()
+    await main(page).evaluate((element) => (element.scrollTop -= 60))
+    await lateFont()
+    await expect(addRow(page)).toBeInViewport({ ratio: 1 })
+
+    await page.setViewportSize({ width: 844, height: 390 })
+    await expect(table(page).locator('col')).toHaveCount(0)
+    for (let times = 0; times < 4; times++) await swipe(page, 0, 220)
+    await expect(last).not.toBeInViewport()
+    await page.setViewportSize({ width: 390, height: 760 })
+    await expect(table(page).locator('col')).toHaveCount(6)
+    await page.waitForTimeout(300)
+    const place = () => main(page).evaluate((element) => element.scrollTop)
+    const left = await place()
+    await lateFont()
+    expect(Math.abs((await place()) - left)).toBeLessThan(12)
+    await expect(last).not.toBeInViewport()
   })
 
   test('a short word or number in a narrow column stays in one piece', async ({ page }) => {

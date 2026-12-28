@@ -188,7 +188,7 @@ describe('page revisions', () => {
         expect(loaded).not.toHaveBeenCalled()
         await expect(withPageRevision('get', '/pages/content/7', undefined, () => Promise.reject({ status: 500 }))).rejects.toEqual({ status: 500 })
         await settled()
-        expect(loaded).toHaveBeenCalledTimes(1)
+        expect(loaded.mock.calls).toEqual([[false]])
     })
 
     it('a load for a view that is gone does not tell a waiter for the next one', async () => {
@@ -205,7 +205,7 @@ describe('page revisions', () => {
         newest.resolve({ revision: 'rev1' })
         await second
         await settled()
-        expect(loaded).toHaveBeenCalledTimes(1)
+        expect(loaded.mock.calls).toEqual([[true]])
     })
 
     it('a load waits for every save still to come of its page, and then for the save', async () => {

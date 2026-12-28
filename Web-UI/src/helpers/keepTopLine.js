@@ -48,7 +48,48 @@ function scrollerOf(page) {
 // Where the text comes into sight: below the header row that a table keeps there.
 const edgeOf = (scroller, text) => Math.max(topOf(scroller), text.querySelector('.editable-table > thead th')?.getBoundingClientRect().bottom ?? 0)
 
+// The line at the top of the written page on screen, once it was scrolled.
+let line = null
 let keep = null
+
+const nodeAt = (page, path) => path.reduce((node, index) => node?.childNodes[index], textOf(page))
+
+/** The line at the top of `page`, to find it again when the page is opened anew,
+ *  or null. A distance in pixels means another line until its pictures are
+ *  there, as they load late and take no room before. */
+export function topLineOf(page) {
+    const scroller = line?.page === page && line.node.isConnected && scrollerOf(page)
+    if (!scroller) return null
+    const text = textOf(page)
+    return { path: pathTo(text, line.node), offset: line.offset, below: topAt(line) - edgeOf(scroller, text) }
+}
+
+let stopHolding = null
+
+/** Brings the line that topLineOf gave back to its place in `page`, or as near as
+ *  it goes, and again whenever a picture that comes in moves it, until the
+ *  person goes on. From then on it is the line that keepTopLine keeps. */
+export function holdLine(page, noted) {
+    stopHolding?.()
+    const goesOn = new AbortController()
+    const sizes = new ResizeObserver(hold)
+    stopHolding = () => {
+        goesOn.abort()
+        sizes.disconnect()
+    }
+    function hold() {
+        if (!page.isConnected) return stopHolding()
+        const node = nodeAt(page, noted.path)
+        if (!node) return
+        line = { ...noted, page, node }
+        keepTopLine()
+    }
+    hold()
+    for (const element of (scrollerOf(page) ?? textOf(page)).children) sizes.observe(element)
+    for (const type of ['pointerdown', 'wheel', 'keydown', 'resize']) {
+        window.addEventListener(type, stopHolding, { capture: true, passive: true, signal: goesOn.signal })
+    }
+}
 
 /** Brings the line at the top back there after the open page was laid out anew. */
 export const keepTopLine = () => keep?.()
@@ -56,7 +97,6 @@ export const keepTopLine = () => keep?.()
 /** Follows which line of the written page on screen is at the top. `keep` is
  *  called once the other layout is in place and brings that line back there. */
 export function followTopLine() {
-    let line = null
     let timer = null
 
     function note(page) {
@@ -68,9 +108,11 @@ export function followTopLine() {
         // Still where `keep` put it. Noting it again would lose up to a line on every turn.
         if (line?.page === page && line.node.isConnected && line.keptAt === scroller.scrollTop) return
         const text = textOf(page)
-        const box = text.getBoundingClientRect()
+        const [box, view] = [text, page].map((element) => element.getBoundingClientRect())
         const edge = edgeOf(scroller, text)
-        const caret = scroller.scrollTop > 0 && caretAt(box.left + box.width / 2, edge + 2)
+        // The middle of what shows, as the text can be wider than the page.
+        const middle = (Math.max(box.left, view.left) + Math.min(box.right, view.right)) / 2
+        const caret = scroller.scrollTop > 0 && caretAt(middle, edge + 2)
         line = caret && text.contains(caret.node) ? { ...caret, page, path: pathTo(text, caret.node), below: topAt(caret) - edge } : null
     }
 
@@ -85,7 +127,7 @@ export function followTopLine() {
         timer = null
         const scroller = line?.page.isConnected && scrollerOf(line.page)
         if (!scroller) return
-        if (!line.node.isConnected) line.node = line.path.reduce((node, index) => node?.childNodes[index], textOf(line.page))
+        if (!line.node.isConnected) line.node = nodeAt(line.page, line.path)
         if (!line.node) return
         scroller.scrollTop += topAt(line) - edgeOf(scroller, textOf(line.page)) - line.below
         line.keptAt = scroller.scrollTop
@@ -94,6 +136,7 @@ export function followTopLine() {
         keep,
         stop() {
             keep = null
+            line = null
             clearTimeout(timer)
             document.removeEventListener('scroll', onScroll, true)
         },
