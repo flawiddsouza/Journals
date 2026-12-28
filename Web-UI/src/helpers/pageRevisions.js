@@ -89,8 +89,10 @@ function saveInTurn(key, save) {
 /**
  * Wraps a request when it loads or saves page content, and passes any other
  * straight through. `send(data)` makes the request and resolves to its JSON.
+ * `isWorthAsking` is that of `holdLeaving`: a save that only keeps the place
+ * looked at is dropped when refused, as the page is about to be loaded again.
  */
-export function withPageRevision(method, url, data, send) {
+export function withPageRevision(method, url, data, send, isWorthAsking = true) {
     const verb = method.toUpperCase()
     const loading = verb === 'GET' && url.match(CONTENT_URL)
     const saving =
@@ -149,6 +151,7 @@ export function withPageRevision(method, url, data, send) {
             (failure) => {
                 touch(pageId)
                 if (failure && failure.status === 409) {
+                    if (!isWorthAsking) return { success: false }
                     tellAboutConflict(pageId)
                     return Promise.reject({ status: 409, conflict: true })
                 }

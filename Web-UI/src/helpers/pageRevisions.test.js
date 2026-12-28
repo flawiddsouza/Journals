@@ -92,6 +92,21 @@ describe('page revisions', () => {
         expect(clearBanner).toHaveBeenCalledTimes(1)
     })
 
+    it('a refused save that only keeps the place is dropped, and the next change is still refused with the notice', async () => {
+        await load(7, 'rev1')
+        const send = vi.fn().mockRejectedValue({ status: 409 })
+        await withPageRevision('put', '/pages/7', { pageContent: 'a' }, send, false)
+        await settled()
+        expect(showConfirm).not.toHaveBeenCalled()
+        expect(await changedElsewhere(7, () => Promise.resolve({ revision: 'rev2' }))).toBe(true)
+
+        await expect(withPageRevision('put', '/pages/7', { pageContent: 'b' }, send)).rejects.toEqual(conflict)
+        await settled()
+        expect(send).toHaveBeenLastCalledWith({ pageContent: 'b', baseRevision: 'rev1' })
+        expect(showConfirm).toHaveBeenCalledTimes(1)
+        await expect(withPageRevision('put', '/pages/7', { pageContent: 'c' }, send, false)).rejects.toEqual(conflict)
+    })
+
     it('choosing to load the latest version reloads, with no notice left behind', async () => {
         showConfirm.mockResolvedValue(true)
         await load(7, 'rev1')

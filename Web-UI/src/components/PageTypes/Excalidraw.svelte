@@ -137,7 +137,7 @@ async function uploadFile(fileId, file) {
 
 const serializeDrawing = ({ elements, appState }) => serializeAsJSON(elements, appState, {}, 'database')
 
-async function saveLatestScene(sent, isWorthAsking) {
+async function saveLatestScene(sent) {
     if (!latestScene || viewOnly || pageContentOverride !== undefined) return
 
     let scene = latestScene
@@ -174,7 +174,7 @@ async function saveLatestScene(sent, isWorthAsking) {
     if (pageContent === lastSavedPageContent) return
 
     const drawing = serializeDrawing(scene)
-    const request = fetchPlus.put(`/pages/${pageId}`, { pageContent }, {}, isWorthAsking)
+    const request = fetchPlus.put(`/pages/${pageId}`, { pageContent }, {}, drawing !== lastSavedDrawing)
     sent()
     await request
     lastSavedPageContent = pageContent
@@ -183,9 +183,8 @@ async function saveLatestScene(sent, isWorthAsking) {
 }
 
 function queueSave() {
-    const isWorthAsking = !latestScene || serializeDrawing(latestScene) !== lastSavedDrawing
-    const sent = saveComing(pageId, isWorthAsking)
-    saveQueue = saveQueue.then(() => saveLatestScene(sent, isWorthAsking)).catch((failure) => {
+    const sent = saveComing(pageId, !latestScene || serializeDrawing(latestScene) !== lastSavedDrawing)
+    saveQueue = saveQueue.then(() => saveLatestScene(sent)).catch((failure) => {
         errorMessage = 'Drawing save failed.'
         // Nobody sees the message on the drawing any more.
         if (destroyed) tellSaveFailed(failure)

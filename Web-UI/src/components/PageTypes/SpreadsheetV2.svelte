@@ -11,6 +11,7 @@ import {
     parseSpreadsheetV2ActiveSheetId,
     parseSpreadsheetV2Content,
     parseSpreadsheetV2ViewStateBySheetId,
+    stringifySpreadsheetV2Cells,
     stringifySpreadsheetV2Content,
 } from '../../helpers/spreadsheetV2.js'
 
@@ -33,8 +34,8 @@ let cellEditorActivatedContextKey
 let cellEditorUnitId
 let saveQueue = Promise.resolve()
 let lastQueuedContent = ''
-// The same without the place being looked at.
-let lastQueuedCells = ''
+// The cells as they were opened or last saved, without the place being looked at.
+let lastSavedCells = ''
 let loadState = 'loading'
 let saveState = 'saved'
 let loadError = ''
@@ -83,7 +84,7 @@ function getSnapshot() {
 
     const workbookData = workbook.save()
     return {
-        cells: JSON.stringify(workbookData),
+        cells: stringifySpreadsheetV2Cells(workbookData),
         content: stringifySpreadsheetV2Content(
             workbookData,
             workbook.getActiveSheet()?.getSheetId() || null,
@@ -227,12 +228,10 @@ function queueSave() {
         return
     }
 
-    const isWorthAsking = cells !== lastQueuedCells
     lastQueuedContent = content
-    lastQueuedCells = cells
     saveState = 'saving'
 
-    const sent = saveComing(pageId, isWorthAsking)
+    const sent = saveComing(pageId, cells !== lastSavedCells)
     saveQueue = saveQueue
         .catch(() => undefined)
         .then(() => {
@@ -240,19 +239,21 @@ function queueSave() {
                 `/pages/${pageId}`,
                 { pageContent: content },
                 {},
-                isWorthAsking,
+                // Asked again, as the save before this one can have failed.
+                cells !== lastSavedCells,
             )
             sent()
             return request
         })
         .then(() => {
+            lastSavedCells = cells
             if (!destroyed && content === lastQueuedContent) {
                 saveState = 'saved'
             }
         })
         .catch((failure) => {
             // Leaving the page, or the next change, tries again.
-            if (content === lastQueuedContent) lastQueuedContent = lastQueuedCells = ''
+            if (content === lastQueuedContent) lastQueuedContent = ''
             if (!destroyed) saveState = 'error'
             else tellSaveFailed(failure)
         })
@@ -375,7 +376,7 @@ async function startEditor() {
         if (viewOnly || pageContentOverride !== undefined) {
             await workbook.getWorkbookPermission().setReadOnly()
         } else {
-            ;({ content: lastQueuedContent, cells: lastQueuedCells } = getSnapshot())
+            ;({ content: lastQueuedContent, cells: lastSavedCells } = getSnapshot())
             commandListener = univerAPI.addEvent(
                 univerAPI.Event.CommandExecuted,
                 () => {

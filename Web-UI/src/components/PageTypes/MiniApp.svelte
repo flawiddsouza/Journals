@@ -9,6 +9,7 @@ export let pageContentOverride = undefined
 
 import fetchPlus from '../../helpers/fetchPlus.js'
 import debounce from '../../helpers/debounce.js'
+import { holdOutsideChanges } from '../../helpers/outsideChanges.js'
 import { saveSoon } from '../../helpers/pageLeaving.js'
 import { onMount, tick } from 'svelte'
 import { eventStore } from '../../stores.js'
@@ -482,9 +483,45 @@ function buildSrcdoc() {
         if (resolver) { resolver(result); pending.delete(requestId); }
     });
 
+    // Loading the page again would empty a field that was typed in, so the page
+    // is told while there is text that the app has not stored. A field counts
+    // until it says again what it said before, or the app hides or removes it.
+    const textsBefore = new Map();
+    let isTyped = false;
+    let typedTimer = null;
+    const textOf = field => 'value' in field ? field.value : field.textContent;
+    const tellTyped = now => parent.postMessage({ type:'MiniAppTyped', isTyped: isTyped = now }, '*');
+
+    function checkTyped(){
+        textsBefore.forEach((text, field) => {
+            if (field.isConnected && textOf(field) !== text) return;
+            textsBefore.delete(field);
+            // An app that draws itself anew at each letter puts another field in its place.
+            const next = document.activeElement;
+            if (!field.isConnected && next && textOf(next) === textOf(field)) textsBefore.set(next, text);
+        });
+        const now = [...textsBefore.keys()].some(field => field.checkVisibility?.({ visibilityProperty: true }) ?? true);
+        if (now !== isTyped) tellTyped(now);
+        if (!textsBefore.size) { clearInterval(typedTimer); typedTimer = null; }
+    }
+
+    // Comes with typing and pasting only, not with a tick, a choice or a slider.
+    window.addEventListener('beforeinput', ev => {
+        const field = ev.composedPath()[0];
+        if (!textsBefore.has(field)) textsBefore.set(field, textOf(field));
+        setTimeout(checkTyped);
+        // An app emptying or hiding a field sends no event.
+        typedTimer ??= setInterval(checkTyped, 500);
+    }, true);
+
+    // The app that ran here before may have ended with text in a field.
+    tellTyped(false);
+
     function call(method, key, value){
         const requestId = 'r'+(++seq);
         parent.postMessage({ type:'MiniAppStorage', method, key, value, requestId }, '*');
+        // The page can't know which field the app has stored, so all count as stored.
+        if (method !== 'getItem' && method !== 'keys') { textsBefore.clear(); checkTyped(); }
         return new Promise(res => pending.set(requestId, res));
     }
 
@@ -748,10 +785,20 @@ function buildAndRun() {
 
 const buildAndRunDebounced = debounce(buildAndRun, 200)
 
+// Set while the app has text typed in a field that it has not stored.
+let release = null
+function holdWhileTyped(isTyped) {
+    if (isTyped) return (release ??= holdOutsideChanges())
+    release?.()
+    release = null
+}
+
 function handleStorageRequest(ev) {
     if (!iframe || ev.source !== iframe.contentWindow) return
     const msg = ev.data
     if (!msg) return
+
+    if (msg.type === 'MiniAppTyped') return holdWhileTyped(msg.isTyped)
 
     // Storage API
     if (msg.type === 'MiniAppStorage') {
@@ -1052,6 +1099,7 @@ onMount(() => {
     loadTemplateLink()
     return () => {
         window.removeEventListener('message', handleStorageRequest)
+        holdWhileTyped(false)
         if (typeof unsub === 'function') unsub()
         // Cleanup any blob URL allocated for the iframe
         if (iframeSrcUrl) {

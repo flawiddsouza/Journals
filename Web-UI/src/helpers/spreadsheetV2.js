@@ -146,6 +146,39 @@ export function parseSpreadsheetV2ViewStateBySheetId(pageContent) {
         : {}
 }
 
+// What Univer writes anew for a cell with formatted text when it is opened and
+// left again, the height a row takes by itself (`ah`), and the zoom, which is
+// part of the place being looked at.
+const UNCHANGED_KEYS = ['paragraphId', 'sectionId', 'pageSize', 'ah', 'zoomRatio']
+
+function withoutUnchanged(value) {
+    if (value === null || typeof value !== 'object') return value
+    if (Array.isArray(value)) return value.length ? value.map(withoutUnchanged) : null
+
+    // The value and its type repeat the formatted text or follow from the formula.
+    const isWorkedOut = value.p || value.f
+    const kept = {}
+    let isEmpty = true
+    for (const key of Object.keys(value).sort()) {
+        if (UNCHANGED_KEYS.includes(key)) continue
+        if ((key === 'v' || key === 't') && isWorkedOut) continue
+
+        let part = value[key]
+        if (key === 'p' && part?.body) part = { ...part, id: null, title: null, locale: null }
+        part = withoutUnchanged(part)
+        if (part === null || part === undefined) continue
+        kept[key] = part
+        isEmpty = false
+    }
+    return isEmpty ? null : kept
+}
+
+/** The workbook as text that stays the same until a person changes something in
+ *  it, such as a cell. For comparing, not for saving. */
+export function stringifySpreadsheetV2Cells(workbook) {
+    return JSON.stringify(withoutUnchanged(workbook))
+}
+
 export function stringifySpreadsheetV2Content(
     workbook,
     activeSheetId = null,

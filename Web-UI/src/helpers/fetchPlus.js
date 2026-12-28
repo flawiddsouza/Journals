@@ -82,8 +82,12 @@ export function refreshLogin(failure) {
 // else is sent as it is. `isWorthAsking` is that of `holdLeaving`.
 const fetchPlus = function (method, url, data, headers = {}, isWorthAsking = true) {
     const release = isPageSave(method, url) ? holdLeaving(isWorthAsking) : null
-    const answer = withPageRevision(method, url, data, (dataToSend) =>
-        request(method, url, dataToSend, headers, release),
+    const answer = withPageRevision(
+        method,
+        url,
+        data,
+        (dataToSend) => request(method, url, dataToSend, headers, release),
+        isWorthAsking,
     )
     if (release) answer.then(release, release)
     noteListChange(method, url, answer)

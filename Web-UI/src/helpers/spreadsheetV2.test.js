@@ -7,6 +7,7 @@ import {
     parseSpreadsheetV2Content,
     parseSpreadsheetV2ViewStateBySheetId,
     SPREADSHEET_V2_SCHEMA_VERSION,
+    stringifySpreadsheetV2Cells,
     stringifySpreadsheetV2Content,
 } from './spreadsheetV2.js'
 
@@ -215,5 +216,62 @@ describe('Spreadsheet v2 content', () => {
         expect(() => parseSpreadsheetV2Content(content)).toThrow(
             'does not contain a Spreadsheet v2 workbook',
         )
+    })
+
+    describe('telling a change of the cells from what Univer writes anew', () => {
+        const cells = (cell) =>
+            stringifySpreadsheetV2Cells({
+                sheets: { s: { cellData: { 0: { 0: cell } } } },
+            })
+        const formatted = (text, textRuns, more = {}) => ({
+            p: { id: 'd', body: { dataStream: text, textRuns }, ...more },
+        })
+        const bold = [{ st: 0, ed: 3, ts: { bl: 1 } }]
+
+        it.each([
+            ['a formula worked out again', { f: '=NOW()', v: 1, t: 2 }, { f: '=NOW()', v: 2, t: 2 }],
+            [
+                'formatted text that is opened and left',
+                { ...formatted('one\r\n', bold, { title: '' }), v: 'one', t: 1 },
+                {
+                    p: {
+                        id: 'editor',
+                        drawings: {},
+                        body: {
+                            customBlocks: [],
+                            textRuns: bold,
+                            dataStream: 'one\r\n',
+                        },
+                        documentStyle: { pageSize: { width: 28 } },
+                    },
+                },
+            ],
+            ['a cell emptied by both', {}, null],
+        ])('%s is no change', (_, before, after) => {
+            expect(cells(after)).toBe(cells(before))
+        })
+
+        it('zooming, or a row that takes another height by itself, is no change, but a row pulled to a height is', () => {
+            const row = (data, zoomRatio = 1) =>
+                stringifySpreadsheetV2Cells({
+                    sheets: { s: { zoomRatio, rowData: { 0: data } } },
+                })
+            expect(row({ ah: 34 }, 1.1)).toBe(row({}))
+            expect(row({ h: 60, ia: 0 })).not.toBe(row({}))
+        })
+
+        it.each([
+            ['another number', { v: 12, t: 2 }, { v: 13, t: 2 }],
+            ['a number kept as text', { v: 12, t: 2 }, { v: '12', t: 4 }],
+            ['a number turned into a tick', { v: 1, t: 2 }, { v: 1, t: 3 }],
+            ['a zero taken out', { v: 0, t: 2 }, {}],
+            ['another formula', { f: '=1+2', v: 3 }, { f: '=2+1', v: 3 }],
+            ['a formula replaced by its value', { f: '=1+2', v: 3, t: 2 }, { v: 3, t: 2 }],
+            ['other formatted text', formatted('one\r\n', bold), formatted('two\r\n', bold)],
+            ['formatting taken out', formatted('one\r\n', bold), formatted('one\r\n', [])],
+            ['another cell style', { v: 1, s: 'a' }, { v: 1, s: 'b' }],
+        ])('%s is a change', (_, before, after) => {
+            expect(cells(after)).not.toBe(cells(before))
+        })
     })
 })

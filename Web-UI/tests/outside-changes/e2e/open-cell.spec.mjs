@@ -29,6 +29,8 @@ async function open(page) {
   await page.waitForTimeout(500)
   const box = await page.locator('.spreadsheet-v2-editor canvas').first().boundingBox()
   await page.mouse.click(box.x + 200, box.y + 150)
+  // The sheet takes the keys a moment after the click.
+  await page.waitForTimeout(500)
   const asked = (path) => api.requests.filter((request) => request.method === 'GET' && request.path === path).length
   return {
     api,
@@ -71,6 +73,58 @@ for (const [layout, viewport] of [['on a computer', { width: 1300, height: 800 }
       await page.keyboard.press('Escape')
       await expect.poll(loads).toBe(2)
       expect(refused).toEqual([])
+      expect(made.content).toBe(workbook('Theirs'))
+    })
+
+    // The chosen cell is saved with the page, but nobody has lost anything when
+    // that save is refused.
+    for (const [what, leave, prepare] of [
+      ['only another cell is chosen', async (page) => {
+        const box = await page.locator('.spreadsheet-v2-editor canvas').first().boundingBox()
+        await page.mouse.click(box.x + 200, box.y + 250)
+      }],
+      ['a cell is opened and left without typing', async (page) => {
+        await page.keyboard.press('F2')
+        await page.waitForTimeout(500)
+        await page.keyboard.press('Enter')
+      }],
+      // Univer writes such a cell anew when it is opened.
+      ['a cell of two lines is opened and left without typing', async (page) => {
+        await page.keyboard.press('F2')
+        await page.waitForTimeout(500)
+        await page.keyboard.press('Enter')
+      }, async (page) => {
+        await page.keyboard.type('one', { delay: 30 })
+        await page.keyboard.press('Alt+Enter')
+        await page.keyboard.type('two', { delay: 30 })
+        await page.keyboard.press('Enter')
+        await page.keyboard.press('ArrowUp')
+      }],
+    ]) test(`when ${what} no notice comes and the page is loaded again`, async ({ page }) => {
+      const { made, refused, loads } = await open(page)
+      await prepare?.(page)
+      await page.waitForTimeout(1500)
+      Object.assign(made, { content: workbook('Theirs'), revision: 'other' })
+      await leave(page)
+      await expect.poll(() => refused.length).toBe(1)
+      await expect(page.locator('.save-state')).toHaveText('Saved')
+      await page.waitForTimeout(1200)
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await expect.poll(loads).toBe(2)
+      await expect(notice(page)).toBeHidden()
+      expect(made.content).toBe(workbook('Theirs'))
+    })
+
+    test('a change made after such a save is still refused with the notice', async ({ page }) => {
+      const { made, refused } = await open(page)
+      await page.waitForTimeout(1500)
+      Object.assign(made, { content: workbook('Theirs'), revision: 'other' })
+      await page.keyboard.press('ArrowDown')
+      await expect.poll(() => refused.length).toBe(1)
+      await page.keyboard.type('typed', { delay: 30 })
+      await page.keyboard.press('Enter')
+      await expect(notice(page)).toBeVisible()
+      expect(refused.at(-1)).toContain('typed')
       expect(made.content).toBe(workbook('Theirs'))
     })
 
